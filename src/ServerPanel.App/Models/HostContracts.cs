@@ -1,0 +1,13 @@
+namespace ServerPanel.App.Models;
+
+public sealed record HeartbeatRequest(string Name, string? Environment = null, string? Address = null,
+    double CpuPercent = 0, double MemoryMb = 0, double RequestsPerMinute = 0,
+    double ErrorRatePercent = 0, long UptimeSeconds = 0, string? Version = null, string? Health = null);
+
+public sealed record HostSnapshot(string Id, string Name, string Environment, string Address,
+    double CpuPercent, double MemoryMb, double RequestsPerMinute, double ErrorRatePercent,
+    long UptimeSeconds, string Version, string Health, DateTimeOffset LastSeenUtc);
+
+public sealed record CommandRequest(string Action);
+public sealed record HostCommand(string Id, string Action, DateTimeOffset CreatedAtUtc);
+public sealed record PanelSummary(int TotalHosts, int OnlineHosts, double RequestsPerMinute, double AverageCpuPercent);

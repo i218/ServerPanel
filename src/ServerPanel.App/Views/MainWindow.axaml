@@ -1,0 +1,134 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:ServerPanel.App.ViewModels"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="780"
+        x:Class="ServerPanel.App.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Width="1280" Height="780" MinWidth="1000" MinHeight="650"
+        Background="#0B1019" Title="ServerPanel">
+
+    <Design.DataContext><vm:MainWindowViewModel/></Design.DataContext>
+
+    <Window.Styles>
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="#121A27"/>
+            <Setter Property="BorderBrush" Value="#223047"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="18"/>
+        </Style>
+        <Style Selector="TextBlock.label">
+            <Setter Property="Foreground" Value="#7F91AA"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+        <Style Selector="TextBlock.value">
+            <Setter Property="Foreground" Value="#EEF4FF"/>
+            <Setter Property="FontSize" Value="25"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style Selector="Button.action">
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="16,9"/>
+            <Setter Property="Background" Value="#1B2738"/>
+        </Style>
+        <Style Selector="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="CornerRadius" Value="10"/>
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="72,Auto,*" ColumnDefinitions="220,*">
+        <Border Grid.RowSpan="3" Background="#0E1521" BorderBrush="#1B293D" BorderThickness="0,0,1,0">
+            <Grid RowDefinitions="72,*,Auto">
+                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="22,0" VerticalAlignment="Center" Spacing="10">
+                    <Border Width="30" Height="30" CornerRadius="8" Background="#6C63FF">
+                        <TextBlock Text="S" FontSize="17" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="ServerPanel" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </StackPanel>
+                <StackPanel Grid.Row="1" Margin="14,22" Spacing="8">
+                    <Border Background="#1A2535" CornerRadius="8" Padding="13,11">
+                        <TextBlock Text="●  Overview" Foreground="#E7EDFF"/>
+                    </Border>
+                    <Border Padding="13,11"><TextBlock Text="◇  Applications" Foreground="#8090A8"/></Border>
+                    <Border Padding="13,11"><TextBlock Text="⌁  Events" Foreground="#8090A8"/></Border>
+                    <Border Padding="13,11"><TextBlock Text="⚙  Settings" Foreground="#8090A8"/></Border>
+                </StackPanel>
+                <Border Grid.Row="2" Margin="14" Padding="12" CornerRadius="9" Background="#121D2B">
+                    <StackPanel Spacing="5">
+                        <TextBlock Text="LOCAL API" Classes="label"/>
+                        <TextBlock Text="{Binding ApiAddress}" FontSize="11" Foreground="#72D9BA"/>
+                        <TextBlock Text="Loopback only" FontSize="11" Foreground="#63748D"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
+        <Border Grid.Column="1" Grid.Row="0" BorderBrush="#1B293D" BorderThickness="0,0,0,1" Padding="28,0">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="Infrastructure overview" FontSize="20" FontWeight="SemiBold"/>
+                    <TextBlock Text="Live status and control for connected application hosts" Foreground="#75869E" FontSize="12"/>
+                </StackPanel>
+                <Button Grid.Column="1" Command="{Binding RefreshCommand}" Classes="action" VerticalAlignment="Center" Content="↻  Refresh"/>
+            </Grid>
+        </Border>
+
+        <Grid Grid.Column="1" Grid.Row="1" Margin="28,24,28,18" ColumnDefinitions="*,*,*,*" ColumnSpacing="12">
+            <Border Classes="card" Grid.Column="0"><StackPanel Spacing="6"><TextBlock Classes="label" Text="CONNECTED HOSTS"/><TextBlock Classes="value" Text="{Binding TotalHosts}"/></StackPanel></Border>
+            <Border Classes="card" Grid.Column="1"><StackPanel Spacing="6"><TextBlock Classes="label" Text="ONLINE NOW"/><TextBlock Classes="value" Foreground="#56D69A" Text="{Binding OnlineHosts}"/></StackPanel></Border>
+            <Border Classes="card" Grid.Column="2"><StackPanel Spacing="6"><TextBlock Classes="label" Text="REQUEST VOLUME"/><TextBlock Classes="value" Text="{Binding RequestRate}"/></StackPanel></Border>
+            <Border Classes="card" Grid.Column="3"><StackPanel Spacing="6"><TextBlock Classes="label" Text="AVERAGE CPU"/><TextBlock Classes="value" Text="{Binding AverageCpu}"/></StackPanel></Border>
+        </Grid>
+
+        <Grid Grid.Column="1" Grid.Row="2" Margin="28,0,28,26" ColumnDefinitions="1.25*,0.9*" ColumnSpacing="16">
+            <Border Classes="card" Padding="12">
+                <Grid RowDefinitions="Auto,*">
+                    <Grid Margin="8,4,8,14" ColumnDefinitions="*,Auto">
+                        <StackPanel><TextBlock Text="Applications" FontSize="16" FontWeight="SemiBold"/><TextBlock Text="Select a host to inspect and control it" Classes="label"/></StackPanel>
+                        <Border Grid.Column="1" CornerRadius="12" Padding="9,4" Background="#172536" VerticalAlignment="Center"><TextBlock Text="LIVE" Foreground="#56D69A" FontSize="11" FontWeight="SemiBold"/></Border>
+                    </Grid>
+                    <ListBox Grid.Row="1" ItemsSource="{Binding Hosts}" SelectedItem="{Binding SelectedHost}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:HostItemViewModel">
+                                <Border Padding="14" CornerRadius="9" Background="#172131" BorderBrush="#23344B" BorderThickness="1">
+                                    <Grid ColumnDefinitions="Auto,*,100,90" ColumnSpacing="14">
+                                        <Border Width="9" Height="9" CornerRadius="5" Background="{Binding StatusColor}" VerticalAlignment="Center"/>
+                                        <StackPanel Grid.Column="1" Spacing="3"><TextBlock Text="{Binding Name}" FontWeight="SemiBold"/><TextBlock Text="{Binding Address}" FontSize="11" Foreground="#71839C"/></StackPanel>
+                                        <StackPanel Grid.Column="2" Spacing="3"><TextBlock Text="{Binding Environment}" FontSize="11"/><TextBlock Text="{Binding LastSeen}" FontSize="11" Foreground="#71839C"/></StackPanel>
+                                        <StackPanel Grid.Column="3" Spacing="3"><TextBlock Text="{Binding Status}" Foreground="{Binding StatusColor}" FontSize="11" FontWeight="SemiBold"/><TextBlock Text="{Binding RequestRate}" FontSize="11" Foreground="#71839C"/></StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Border>
+
+            <Border Grid.Column="1" Classes="card">
+                <Grid RowDefinitions="Auto,Auto,Auto,Auto,*">
+                    <StackPanel Spacing="4"><TextBlock Text="Host details" Classes="label"/><TextBlock Text="{Binding SelectedHost.Name, FallbackValue=No host selected}" FontSize="21" FontWeight="SemiBold"/><TextBlock Text="{Binding SelectedHost.Id}" FontSize="11" Foreground="#63748D"/></StackPanel>
+                    <Grid Grid.Row="1" Margin="0,22,0,0" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" RowSpacing="14">
+                        <StackPanel><TextBlock Text="CPU" Classes="label"/><TextBlock Text="{Binding SelectedHost.CpuPercent, StringFormat={}{0:N1}%}" FontSize="18"/><ProgressBar Margin="0,7,12,0" Height="4" Maximum="100" Value="{Binding SelectedHost.CpuPercent}"/></StackPanel>
+                        <StackPanel Grid.Column="1"><TextBlock Text="MEMORY" Classes="label"/><TextBlock Text="{Binding SelectedHost.Memory}" FontSize="18"/></StackPanel>
+                        <StackPanel Grid.Row="1"><TextBlock Text="ERROR RATE" Classes="label"/><TextBlock Text="{Binding SelectedHost.ErrorRate}" FontSize="18"/></StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="1"><TextBlock Text="UPTIME" Classes="label"/><TextBlock Text="{Binding SelectedHost.Uptime}" FontSize="18"/></StackPanel>
+                    </Grid>
+                    <Border Grid.Row="2" Margin="0,22,0,0" Background="#0E1724" CornerRadius="8" Padding="12">
+                        <Grid ColumnDefinitions="*,Auto"><StackPanel><TextBlock Text="HEALTH" Classes="label"/><TextBlock Text="{Binding SelectedHost.Health}" Foreground="#56D69A"/></StackPanel><StackPanel Grid.Column="1"><TextBlock Text="VERSION" Classes="label"/><TextBlock Text="{Binding SelectedHost.Version}"/></StackPanel></Grid>
+                    </Border>
+                    <StackPanel Grid.Row="3" Margin="0,22,0,0" Spacing="9">
+                        <TextBlock Text="CONTROLS" Classes="label"/>
+                        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8"><Button Classes="action" Command="{Binding StartHostCommand}" Content="Start"/><Button Grid.Column="1" Classes="action" Command="{Binding RestartHostCommand}" Content="Restart"/><Button Grid.Column="2" Classes="action" Command="{Binding StopHostCommand}" Content="Stop"/></Grid>
+                        <TextBlock Text="{Binding LastAction}" Foreground="#71839C" FontSize="11" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <Border Grid.Row="4" VerticalAlignment="Bottom" Background="#161D2C" CornerRadius="8" Padding="12" Margin="0,20,0,0"><TextBlock Text="Commands are queued until the host polls the API." Foreground="#7F91AA" FontSize="11" TextWrapping="Wrap"/></Border>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>
