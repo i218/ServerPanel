@@ -11,3 +11,8 @@ public sealed record HostSnapshot(string Id, string Name, string Environment, st
 public sealed record CommandRequest(string Action);
 public sealed record HostCommand(string Id, string Action, DateTimeOffset CreatedAtUtc);
 public sealed record PanelSummary(int TotalHosts, int OnlineHosts, double RequestsPerMinute, double AverageCpuPercent);
+
+public sealed class HostHeartbeatEventArgs(HostSnapshot host) : EventArgs
+{
+    public HostSnapshot Host { get; } = host;
+}

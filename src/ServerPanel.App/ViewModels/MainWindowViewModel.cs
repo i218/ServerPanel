@@ -7,10 +7,11 @@ using ServerPanel.App.Services;
 
 namespace ServerPanel.App.ViewModels;
 
-public partial class MainWindowViewModel : ViewModelBase
+public partial class MainWindowViewModel : ViewModelBase, IDisposable
 {
     private readonly HostRegistry _registry;
-    private readonly DispatcherTimer? _refreshTimer;
+    private readonly DispatcherTimer? _statusTimer;
+    private int _heartbeatRefreshPending;
 
     [ObservableProperty] private HostItemViewModel? _selectedHost;
     [ObservableProperty] private int _totalHosts;
@@ -24,20 +25,38 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public MainWindowViewModel() : this(new HostRegistry(), false) { }
 
-    public MainWindowViewModel(HostRegistry registry, bool startTimer = true)
+    public MainWindowViewModel(HostRegistry registry, bool startStatusTimer = true)
     {
         _registry = registry;
-        Refresh();
-        if (startTimer)
+        RefreshFromRegistry();
+        if (startStatusTimer)
         {
-            _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            _refreshTimer.Tick += (_, _) => Refresh();
-            _refreshTimer.Start();
+            _registry.HeartbeatRecorded += OnHeartbeatRecorded;
+            _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            _statusTimer.Tick += (_, _) => RefreshFromRegistry();
+            _statusTimer.Start();
         }
     }
 
-    [RelayCommand]
-    private void Refresh()
+    public void Dispose()
+    {
+        _registry.HeartbeatRecorded -= OnHeartbeatRecorded;
+        _statusTimer?.Stop();
+    }
+
+    private void OnHeartbeatRecorded(object? sender, HostHeartbeatEventArgs eventArgs)
+    {
+        if (Interlocked.Exchange(ref _heartbeatRefreshPending, 1) != 0)
+            return;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            try { RefreshFromRegistry(); }
+            finally { Volatile.Write(ref _heartbeatRefreshPending, 0); }
+        });
+    }
+
+    private void RefreshFromRegistry()
     {
         var selectedId = SelectedHost?.Id;
         Hosts.Clear();

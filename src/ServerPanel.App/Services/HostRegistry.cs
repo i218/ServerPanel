@@ -10,6 +10,8 @@ public sealed class HostRegistry
     private readonly ConcurrentDictionary<string, ConcurrentQueue<HostCommand>> _commands = new(StringComparer.OrdinalIgnoreCase);
     private readonly TimeProvider _timeProvider;
 
+    public event EventHandler<HostHeartbeatEventArgs>? HeartbeatRecorded;
+
     public HostRegistry(TimeProvider? timeProvider = null) => _timeProvider = timeProvider ?? TimeProvider.System;
 
     public HostSnapshot RecordHeartbeat(string id, HeartbeatRequest heartbeat)
@@ -24,6 +26,7 @@ public sealed class HostRegistry
             Math.Max(0, heartbeat.UptimeSeconds), Normalized(heartbeat.Version, "unknown"),
             Normalized(heartbeat.Health, "Healthy"), _timeProvider.GetUtcNow());
         _hosts[id.Trim()] = snapshot;
+        HeartbeatRecorded?.Invoke(this, new HostHeartbeatEventArgs(snapshot));
         return snapshot;
     }
 

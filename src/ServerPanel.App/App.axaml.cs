@@ -13,6 +13,7 @@ public partial class App : Application
     private readonly HostRegistry _registry = new();
     private PanelApiServer? _apiServer;
     private MainWindow? _mainWindow;
+    private MainWindowViewModel? _mainViewModel;
     private bool _isExiting;
 
     public override void Initialize()
@@ -27,9 +28,10 @@ public partial class App : Application
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             _apiServer = new PanelApiServer(_registry);
             _ = StartApiAsync(_apiServer);
+            _mainViewModel = new MainWindowViewModel(_registry);
             _mainWindow = new MainWindow
             {
-                DataContext = new MainWindowViewModel(_registry),
+                DataContext = _mainViewModel,
             };
             _mainWindow.Closing += (_, eventArgs) =>
             {
@@ -40,7 +42,11 @@ public partial class App : Application
                 _mainWindow.Hide();
             };
             desktop.MainWindow = _mainWindow;
-            desktop.Exit += (_, _) => _apiServer.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            desktop.Exit += (_, _) =>
+            {
+                _mainViewModel.Dispose();
+                _apiServer.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            };
         }
 
         base.OnFrameworkInitializationCompleted();

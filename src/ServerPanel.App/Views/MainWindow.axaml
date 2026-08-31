@@ -70,12 +70,11 @@
         </Border>
 
         <Border Grid.Column="1" Grid.Row="0" BorderBrush="#1B293D" BorderThickness="0,0,0,1" Padding="28,0">
-            <Grid ColumnDefinitions="*,Auto">
+            <Grid>
                 <StackPanel VerticalAlignment="Center" Spacing="2">
                     <TextBlock Text="Infrastructure overview" FontSize="20" FontWeight="SemiBold"/>
-                    <TextBlock Text="Live status and control for connected application hosts" Foreground="#75869E" FontSize="12"/>
+                    <TextBlock Text="Live status · updates automatically with every heartbeat" Foreground="#75869E" FontSize="12"/>
                 </StackPanel>
-                <Button Grid.Column="1" Command="{Binding RefreshCommand}" Classes="action" VerticalAlignment="Center" Content="↻  Refresh"/>
             </Grid>
         </Border>
 

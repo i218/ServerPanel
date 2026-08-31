@@ -21,6 +21,23 @@ public sealed class HostRegistryTests
     }
 
     [Fact]
+    public void HeartbeatPublishesGlobalEventAfterHostIsStored()
+    {
+        var registry = new HostRegistry();
+        HostHeartbeatEventArgs? received = null;
+        registry.HeartbeatRecorded += (_, eventArgs) =>
+        {
+            received = eventArgs;
+            Assert.Same(eventArgs.Host, registry.GetHost(eventArgs.Host.Id));
+        };
+
+        var host = registry.RecordHeartbeat("events-api", new HeartbeatRequest("Events API"));
+
+        Assert.NotNull(received);
+        Assert.Same(host, received.Host);
+    }
+
+    [Fact]
     public void CommandCanBePolledOnlyOnce()
     {
         var registry = new HostRegistry();
