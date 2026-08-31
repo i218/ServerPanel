@@ -7,7 +7,8 @@
         x:Class="ServerPanel.App.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Width="1280" Height="780" MinWidth="1000" MinHeight="650"
-        Background="#0B1019" Title="ServerPanel">
+        Background="#0B1019" Title="ServerPanel"
+        Icon="/Assets/serverpanel.ico" ShowInTaskbar="False">
 
     <Design.DataContext><vm:MainWindowViewModel/></Design.DataContext>
 

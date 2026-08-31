@@ -8,7 +8,23 @@
     <Application.DataTemplates>
         <local:ViewLocator/>
     </Application.DataTemplates>
-  
+
+    <TrayIcon.Icons>
+        <TrayIcons>
+            <TrayIcon Icon="/Assets/serverpanel.ico"
+                      ToolTipText="ServerPanel — локальная панель серверов"
+                      Clicked="TrayIconClicked">
+                <TrayIcon.Menu>
+                    <NativeMenu>
+                        <NativeMenuItem Header="Открыть ServerPanel" Click="OpenMenuItemClicked"/>
+                        <NativeMenuItemSeparator/>
+                        <NativeMenuItem Header="Выход" Click="ExitMenuItemClicked"/>
+                    </NativeMenu>
+                </TrayIcon.Menu>
+            </TrayIcon>
+        </TrayIcons>
+    </TrayIcon.Icons>
+
     <Application.Styles>
         <FluentTheme />
     </Application.Styles>

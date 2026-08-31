@@ -1,8 +1,6 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Data.Core;
-using Avalonia.Data.Core.Plugins;
-using System.Linq;
 using Avalonia.Markup.Xaml;
 using ServerPanel.App.ViewModels;
 using ServerPanel.App.Views;
@@ -14,6 +12,8 @@ public partial class App : Application
 {
     private readonly HostRegistry _registry = new();
     private PanelApiServer? _apiServer;
+    private MainWindow? _mainWindow;
+    private bool _isExiting;
 
     public override void Initialize()
     {
@@ -24,12 +24,22 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             _apiServer = new PanelApiServer(_registry);
             _ = StartApiAsync(_apiServer);
-            desktop.MainWindow = new MainWindow
+            _mainWindow = new MainWindow
             {
                 DataContext = new MainWindowViewModel(_registry),
             };
+            _mainWindow.Closing += (_, eventArgs) =>
+            {
+                if (_isExiting)
+                    return;
+
+                eventArgs.Cancel = true;
+                _mainWindow.Hide();
+            };
+            desktop.MainWindow = _mainWindow;
             desktop.Exit += (_, _) => _apiServer.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
 
@@ -40,5 +50,30 @@ public partial class App : Application
     {
         try { await server.StartAsync(); }
         catch (Exception exception) { System.Diagnostics.Trace.WriteLine($"ServerPanel API failed to start: {exception}"); }
+    }
+
+    private void TrayIconClicked(object? sender, EventArgs eventArgs) => ShowMainWindow();
+
+    private void OpenMenuItemClicked(object? sender, EventArgs eventArgs) => ShowMainWindow();
+
+    private void ExitMenuItemClicked(object? sender, EventArgs eventArgs)
+    {
+        _isExiting = true;
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            desktop.Shutdown();
+    }
+
+    private void ShowMainWindow()
+    {
+        if (_mainWindow is null)
+            return;
+
+        if (!_mainWindow.IsVisible)
+            _mainWindow.Show();
+
+        if (_mainWindow.WindowState == WindowState.Minimized)
+            _mainWindow.WindowState = WindowState.Normal;
+
+        _mainWindow.Activate();
     }
 }
