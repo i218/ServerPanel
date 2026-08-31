@@ -10,11 +10,20 @@ namespace ServerPanel.App;
 
 public partial class App : Application
 {
-    private readonly HostRegistry _registry = new();
+    private readonly SqlitePanelStore _store;
+    private readonly HostRegistry _registry;
+    private readonly PanelConfiguration _configuration;
     private PanelApiServer? _apiServer;
     private MainWindow? _mainWindow;
     private MainWindowViewModel? _mainViewModel;
     private bool _isExiting;
+
+    public App()
+    {
+        _configuration = PanelConfiguration.FromEnvironment();
+        _store = new SqlitePanelStore(_configuration.DatabasePath, _configuration.RetentionDays);
+        _registry = new HostRegistry(_store);
+    }
 
     public override void Initialize()
     {
@@ -26,9 +35,9 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            _apiServer = new PanelApiServer(_registry);
-            _ = StartApiAsync(_apiServer);
-            _mainViewModel = new MainWindowViewModel(_registry);
+            _apiServer = new PanelApiServer(_registry, _configuration.ApiPort);
+            _mainViewModel = new MainWindowViewModel(_registry, _configuration.ApiAddress);
+            _ = StartApiAsync(_apiServer, _mainViewModel);
             _mainWindow = new MainWindow
             {
                 DataContext = _mainViewModel,
@@ -46,16 +55,41 @@ public partial class App : Application
             {
                 _mainViewModel.Dispose();
                 _apiServer.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                _store.Dispose();
             };
         }
 
         base.OnFrameworkInitializationCompleted();
     }
 
-    private static async Task StartApiAsync(PanelApiServer server)
+    private async Task StartApiAsync(PanelApiServer server, MainWindowViewModel viewModel)
     {
-        try { await server.StartAsync(); }
-        catch (Exception exception) { System.Diagnostics.Trace.WriteLine($"ServerPanel API failed to start: {exception}"); }
+        try
+        {
+            await server.StartAsync();
+            viewModel.SetApiState("API online", isHealthy: true);
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Trace.WriteLine($"ServerPanel API failed to start: {exception}");
+            viewModel.SetApiState("API startup failed", isHealthy: false);
+            TryWriteStartupError(exception);
+        }
+    }
+
+    private void TryWriteStartupError(Exception exception)
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(_configuration.DatabasePath)!;
+            Directory.CreateDirectory(directory);
+            var logPath = Path.Combine(directory, "serverpanel.log");
+            File.AppendAllText(logPath, $"[{DateTimeOffset.UtcNow:O}] API startup failed{Environment.NewLine}{exception}{Environment.NewLine}");
+        }
+        catch (Exception logException)
+        {
+            System.Diagnostics.Trace.WriteLine($"ServerPanel could not write startup log: {logException}");
+        }
     }
 
     private void TrayIconClicked(object? sender, EventArgs eventArgs) => ShowMainWindow();

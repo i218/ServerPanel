@@ -19,15 +19,22 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private string _requestRate = "0 / min";
     [ObservableProperty] private string _averageCpu = "0%";
     [ObservableProperty] private string _lastAction = "Waiting for hosts to connect";
+    [ObservableProperty] private string _storageStatus = "No stored samples";
+    [ObservableProperty] private string _apiStatus = "API starting";
+    [ObservableProperty] private string _apiStatusColor = "#F6C85F";
 
     public ObservableCollection<HostItemViewModel> Hosts { get; } = [];
-    public string ApiAddress => "http://127.0.0.1:5088";
+    public ObservableCollection<MetricBarViewModel> CpuHistory { get; } = [];
+    [ObservableProperty] private string _historySummary = "No stored history";
+    public string ApiAddress { get; }
+    public string StorageDescription => _registry.StorageDescription;
 
-    public MainWindowViewModel() : this(new HostRegistry(), false) { }
+    public MainWindowViewModel() : this(new HostRegistry(), "http://127.0.0.1:5088", false) { }
 
-    public MainWindowViewModel(HostRegistry registry, bool startStatusTimer = true)
+    public MainWindowViewModel(HostRegistry registry, string apiAddress = "http://127.0.0.1:5088", bool startStatusTimer = true)
     {
         _registry = registry;
+        ApiAddress = apiAddress;
         RefreshFromRegistry();
         if (startStatusTimer)
         {
@@ -42,6 +49,20 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         _registry.HeartbeatRecorded -= OnHeartbeatRecorded;
         _statusTimer?.Stop();
+    }
+
+    public void SetApiState(string status, bool isHealthy)
+    {
+        void Apply()
+        {
+            ApiStatus = status;
+            ApiStatusColor = isHealthy ? "#56D69A" : "#FF6B7A";
+        }
+
+        if (Dispatcher.UIThread.CheckAccess())
+            Apply();
+        else
+            Dispatcher.UIThread.Post(Apply);
     }
 
     private void OnHeartbeatRecorded(object? sender, HostHeartbeatEventArgs eventArgs)
@@ -67,6 +88,26 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         OnlineHosts = summary.OnlineHosts;
         RequestRate = $"{summary.RequestsPerMinute:N0} / min";
         AverageCpu = $"{summary.AverageCpuPercent:N0}%";
+        var storage = _registry.GetStorageInfo();
+        StorageStatus = $"{storage.StoredHeartbeatSamples:N0} samples · {storage.PendingCommands:N0} queued";
+    }
+
+    partial void OnSelectedHostChanged(HostItemViewModel? value)
+    {
+        CpuHistory.Clear();
+        if (value is null)
+        {
+            HistorySummary = "No stored history";
+            return;
+        }
+
+        var history = _registry.GetHeartbeatHistory(value.Id, 36);
+        foreach (var sample in history)
+            CpuHistory.Add(new MetricBarViewModel(Math.Max(2, sample.CpuPercent * 0.44), sample.CpuPercent));
+
+        HistorySummary = history.Count == 0
+            ? "No stored history"
+            : $"{history.Count} samples · {history[0].RecordedAtUtc.ToLocalTime():HH:mm:ss}–{history[^1].RecordedAtUtc.ToLocalTime():HH:mm:ss}";
     }
 
     [RelayCommand]
@@ -85,6 +126,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand] private void StopHost() => SendCommand("stop");
     [RelayCommand] private void RestartHost() => SendCommand("restart");
 }
+
+public sealed record MetricBarViewModel(double Height, double CpuPercent);
 
 public sealed class HostItemViewModel
 {

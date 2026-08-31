@@ -8,19 +8,32 @@ namespace ServerPanel.App.Services;
 public sealed class PanelApiServer : IAsyncDisposable
 {
     private readonly HostRegistry _registry;
+    private readonly int _port;
     private WebApplication? _application;
 
-    public PanelApiServer(HostRegistry registry) => _registry = registry;
+    public PanelApiServer(HostRegistry registry, int port = 5088)
+    {
+        _registry = registry;
+        _port = port;
+    }
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
         if (_application is not null) return;
         var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseKestrel(options => options.ListenLocalhost(5088));
+        builder.WebHost.UseKestrel(options => options.ListenLocalhost(_port));
         var app = builder.Build();
-        app.MapGet("/health", () => Results.Ok(new { status = "ok", service = "ServerPanel" }));
+        app.MapGet("/health", () => Results.Ok(new
+        {
+            status = "ok",
+            service = "ServerPanel",
+            storage = _registry.IsPersistent ? "sqlite" : "memory",
+        }));
         app.MapGet("/api/hosts", () => Results.Ok(_registry.GetHosts()));
         app.MapGet("/api/summary", () => Results.Ok(_registry.GetSummary()));
+        app.MapGet("/api/storage", () => Results.Ok(_registry.GetStorageInfo()));
+        app.MapGet("/api/hosts/{id}/history", (string id, int? limit) =>
+            Results.Ok(_registry.GetHeartbeatHistory(id, limit ?? 120)));
         app.MapPost("/api/hosts/{id}/heartbeat", (string id, HeartbeatRequest heartbeat) =>
         {
             try { return Results.Ok(_registry.RecordHeartbeat(id, heartbeat)); }
@@ -33,8 +46,16 @@ public sealed class PanelApiServer : IAsyncDisposable
             catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
         });
         app.MapGet("/api/hosts/{id}/commands", (string id) => Results.Ok(_registry.DequeueCommands(id)));
-        _application = app;
-        await app.StartAsync(cancellationToken);
+        try
+        {
+            await app.StartAsync(cancellationToken);
+            _application = app;
+        }
+        catch
+        {
+            await app.DisposeAsync();
+            throw;
+        }
     }
 
     public async ValueTask DisposeAsync()

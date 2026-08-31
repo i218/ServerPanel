@@ -5,3 +5,6 @@ obj/
 *.user
 *.suo
 TestResults/
+*.db
+*.db-wal
+*.db-shm

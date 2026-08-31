@@ -12,6 +12,21 @@ public sealed record CommandRequest(string Action);
 public sealed record HostCommand(string Id, string Action, DateTimeOffset CreatedAtUtc);
 public sealed record PanelSummary(int TotalHosts, int OnlineHosts, double RequestsPerMinute, double AverageCpuPercent);
 
+public sealed record HeartbeatSample(
+    double CpuPercent,
+    double MemoryMb,
+    double RequestsPerMinute,
+    double ErrorRatePercent,
+    string Health,
+    DateTimeOffset RecordedAtUtc);
+
+public sealed record StorageInfo(
+    string Provider,
+    string DatabasePath,
+    int RetentionDays,
+    int StoredHeartbeatSamples,
+    int PendingCommands);
+
 public sealed class HostHeartbeatEventArgs(HostSnapshot host) : EventArgs
 {
     public HostSnapshot Host { get; } = host;
