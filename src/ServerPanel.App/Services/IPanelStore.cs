@@ -10,7 +10,12 @@ public interface IPanelStore : IDisposable
     IReadOnlyList<HostSnapshot> LoadHosts();
     void SaveHeartbeat(HostSnapshot snapshot);
     void EnqueueCommand(string hostId, HostCommand command);
-    IReadOnlyList<HostCommand> DequeueCommands(string hostId);
+    IReadOnlyList<HostCommand> LeaseCommands(string hostId, TimeSpan leaseDuration);
+    bool AcknowledgeCommand(string hostId, string commandId, CommandAcknowledgement acknowledgement);
+    IReadOnlyList<HostCommand> GetCommandHistory(string hostId, int limit);
+    IReadOnlyList<ManagedServiceProfile> LoadManagedServices();
+    void SaveManagedService(ManagedServiceProfile service);
+    void DeleteManagedService(string id);
     IReadOnlyList<HeartbeatSample> GetHeartbeatHistory(string hostId, int limit);
     StorageInfo GetStorageInfo();
 }

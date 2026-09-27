@@ -6,7 +6,7 @@ namespace ServerPanel.App.Services;
 
 public sealed class SqlitePanelStore : IPanelStore
 {
-    private const int SchemaVersion = 1;
+    private const int SchemaVersion = 3;
     private readonly object _gate = new();
     private readonly string _connectionString;
     private readonly TimeProvider _timeProvider;
@@ -137,50 +137,177 @@ public sealed class SqlitePanelStore : IPanelStore
         }
     }
 
-    public IReadOnlyList<HostCommand> DequeueCommands(string hostId)
+    public IReadOnlyList<HostCommand> LeaseCommands(string hostId, TimeSpan leaseDuration)
     {
+        if (leaseDuration < TimeSpan.FromSeconds(5) || leaseDuration > TimeSpan.FromMinutes(10))
+            throw new ArgumentOutOfRangeException(nameof(leaseDuration), "Lease duration must be between 5 seconds and 10 minutes.");
+
         lock (_gate)
         {
             using var connection = OpenConnection();
             using var transaction = connection.BeginTransaction();
             var commands = new List<HostCommand>();
+            var leasedCommands = new List<HostCommand>();
+            var now = _timeProvider.GetUtcNow();
             using (var select = connection.CreateCommand())
             {
                 select.Transaction = transaction;
                 select.CommandText = """
                     SELECT id, action, created_at_utc
                     FROM host_commands
-                    WHERE host_id = $hostId AND delivered_at_utc IS NULL
+                    WHERE host_id = $hostId
+                      AND (status = 'Pending' OR (status = 'Leased' AND lease_expires_at_utc <= $now))
                     ORDER BY created_at_utc, id
                     LIMIT 100;
                     """;
                 select.Parameters.AddWithValue("$hostId", hostId);
+                select.Parameters.AddWithValue("$now", Format(now));
                 using var reader = select.ExecuteReader();
                 while (reader.Read())
-                    commands.Add(new HostCommand(reader.GetString(0), reader.GetString(1), Parse(reader.GetString(2))));
+                    commands.Add(new HostCommand(reader.GetString(0), reader.GetString(1), Parse(reader.GetString(2)),
+                        "Pending", LeaseExpiresAtUtc: now + leaseDuration, LeaseToken: Guid.NewGuid().ToString("N")));
             }
 
             if (commands.Count > 0)
             {
-                using var markDelivered = connection.CreateCommand();
-                markDelivered.Transaction = transaction;
-                markDelivered.CommandText = """
+                using var lease = connection.CreateCommand();
+                lease.Transaction = transaction;
+                lease.CommandText = """
                     UPDATE host_commands
-                    SET delivered_at_utc = $delivered
-                    WHERE id = $id AND delivered_at_utc IS NULL;
+                    SET status = 'Leased', lease_expires_at_utc = $expires,
+                        lease_token = $token, delivered_at_utc = $delivered
+                    WHERE id = $id
+                      AND (status = 'Pending' OR (status = 'Leased' AND lease_expires_at_utc <= $delivered));
                     """;
-                var deliveredParameter = markDelivered.Parameters.Add("$delivered", SqliteType.Text);
-                var idParameter = markDelivered.Parameters.Add("$id", SqliteType.Text);
-                deliveredParameter.Value = Format(_timeProvider.GetUtcNow());
+                var deliveredParameter = lease.Parameters.Add("$delivered", SqliteType.Text);
+                var expiresParameter = lease.Parameters.Add("$expires", SqliteType.Text);
+                var tokenParameter = lease.Parameters.Add("$token", SqliteType.Text);
+                var idParameter = lease.Parameters.Add("$id", SqliteType.Text);
                 foreach (var command in commands)
                 {
+                    deliveredParameter.Value = Format(now);
+                    expiresParameter.Value = Format(command.LeaseExpiresAtUtc!.Value);
+                    tokenParameter.Value = command.LeaseToken!;
                     idParameter.Value = command.Id;
-                    markDelivered.ExecuteNonQuery();
+                    if (lease.ExecuteNonQuery() == 1)
+                        leasedCommands.Add(command);
                 }
             }
 
             transaction.Commit();
+            return leasedCommands.Select(command => command with { Status = "Leased" }).ToArray();
+        }
+    }
+
+    public bool AcknowledgeCommand(string hostId, string commandId, CommandAcknowledgement acknowledgement)
+    {
+        lock (_gate)
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE host_commands
+                SET status = $status, acknowledged_at_utc = $acknowledged, succeeded = $succeeded,
+                    result = $result, lease_expires_at_utc = NULL, lease_token = NULL
+                WHERE host_id = $hostId AND id = $id AND status = 'Leased'
+                  AND lease_token = $token AND lease_expires_at_utc > $now;
+                """;
+            var now = _timeProvider.GetUtcNow();
+            command.Parameters.AddWithValue("$status", acknowledgement.Succeeded ? "Acknowledged" : "Failed");
+            command.Parameters.AddWithValue("$acknowledged", Format(now));
+            command.Parameters.AddWithValue("$now", Format(now));
+            command.Parameters.AddWithValue("$succeeded", acknowledgement.Succeeded ? 1 : 0);
+            command.Parameters.AddWithValue("$result", (object?)NormalizeResult(acknowledgement.Result) ?? DBNull.Value);
+            command.Parameters.AddWithValue("$hostId", hostId);
+            command.Parameters.AddWithValue("$id", commandId);
+            command.Parameters.AddWithValue("$token", acknowledgement.LeaseToken);
+            return command.ExecuteNonQuery() == 1;
+        }
+    }
+
+    public IReadOnlyList<HostCommand> GetCommandHistory(string hostId, int limit)
+    {
+        lock (_gate)
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT id, action, created_at_utc, status, lease_expires_at_utc,
+                       acknowledged_at_utc, succeeded, result
+                FROM host_commands WHERE host_id = $hostId
+                ORDER BY created_at_utc DESC, id DESC LIMIT $limit;
+                """;
+            command.Parameters.AddWithValue("$hostId", hostId);
+            command.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 500));
+            using var reader = command.ExecuteReader();
+            var commands = new List<HostCommand>();
+            while (reader.Read())
+                commands.Add(new HostCommand(reader.GetString(0), reader.GetString(1), Parse(reader.GetString(2)),
+                    reader.GetString(3), reader.IsDBNull(4) ? null : Parse(reader.GetString(4)), null,
+                    reader.IsDBNull(5) ? null : Parse(reader.GetString(5)),
+                    reader.IsDBNull(6) ? null : reader.GetInt32(6) != 0,
+                    reader.IsDBNull(7) ? null : reader.GetString(7)));
             return commands;
+        }
+    }
+
+    public IReadOnlyList<ManagedServiceProfile> LoadManagedServices()
+    {
+        lock (_gate)
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT id, name, executable_path, arguments, working_directory, created_at_utc,
+                       process_id, process_started_utc
+                FROM managed_services ORDER BY name COLLATE NOCASE;
+                """;
+            using var reader = command.ExecuteReader();
+            var services = new List<ManagedServiceProfile>();
+            while (reader.Read())
+                services.Add(new ManagedServiceProfile(reader.GetString(0), reader.GetString(1), reader.GetString(2),
+                    reader.GetString(3), reader.GetString(4), Parse(reader.GetString(5)),
+                    reader.IsDBNull(6) ? null : reader.GetInt32(6),
+                    reader.IsDBNull(7) ? null : Parse(reader.GetString(7))));
+            return services;
+        }
+    }
+
+    public void SaveManagedService(ManagedServiceProfile service)
+    {
+        lock (_gate)
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO managed_services (
+                    id, name, executable_path, arguments, working_directory, created_at_utc, process_id, process_started_utc)
+                VALUES ($id, $name, $executable, $arguments, $working, $created, $pid, $started)
+                ON CONFLICT(id) DO UPDATE SET name = excluded.name, executable_path = excluded.executable_path,
+                    arguments = excluded.arguments, working_directory = excluded.working_directory,
+                    process_id = excluded.process_id, process_started_utc = excluded.process_started_utc;
+                """;
+            command.Parameters.AddWithValue("$id", service.Id);
+            command.Parameters.AddWithValue("$name", service.Name);
+            command.Parameters.AddWithValue("$executable", service.ExecutablePath);
+            command.Parameters.AddWithValue("$arguments", service.Arguments);
+            command.Parameters.AddWithValue("$working", service.WorkingDirectory);
+            command.Parameters.AddWithValue("$created", Format(service.CreatedAtUtc));
+            command.Parameters.AddWithValue("$pid", (object?)service.ProcessId ?? DBNull.Value);
+            command.Parameters.AddWithValue("$started", service.ProcessStartedUtc is { } started ? Format(started) : DBNull.Value);
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void DeleteManagedService(string id)
+    {
+        lock (_gate)
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM managed_services WHERE id = $id;";
+            command.Parameters.AddWithValue("$id", id);
+            command.ExecuteNonQuery();
         }
     }
 
@@ -222,7 +349,7 @@ public sealed class SqlitePanelStore : IPanelStore
             command.CommandText = """
                 SELECT
                     (SELECT COUNT(*) FROM heartbeat_history),
-                    (SELECT COUNT(*) FROM host_commands WHERE delivered_at_utc IS NULL);
+                    (SELECT COUNT(*) FROM host_commands WHERE status = 'Pending');
                 """;
             using var reader = command.ExecuteReader();
             reader.Read();
@@ -255,6 +382,13 @@ public sealed class SqlitePanelStore : IPanelStore
 
             if (version == 0)
                 CreateSchema(connection);
+            else if (version == 1)
+            {
+                MigrateV1ToV2(connection);
+                MigrateV2ToV3(connection);
+            }
+            else if (version == 2)
+                MigrateV2ToV3(connection);
 
             PruneExpiredRecords(connection);
         }
@@ -297,14 +431,75 @@ public sealed class SqlitePanelStore : IPanelStore
                 host_id TEXT NOT NULL COLLATE NOCASE REFERENCES hosts(id) ON DELETE CASCADE,
                 action TEXT NOT NULL,
                 created_at_utc TEXT NOT NULL,
-                delivered_at_utc TEXT NULL
+                delivered_at_utc TEXT NULL,
+                status TEXT NOT NULL DEFAULT 'Pending',
+                lease_expires_at_utc TEXT NULL,
+                lease_token TEXT NULL,
+                acknowledged_at_utc TEXT NULL,
+                succeeded INTEGER NULL,
+                result TEXT NULL
+            );
+
+            CREATE TABLE managed_services (
+                id TEXT PRIMARY KEY COLLATE NOCASE,
+                name TEXT NOT NULL,
+                executable_path TEXT NOT NULL,
+                arguments TEXT NOT NULL,
+                working_directory TEXT NOT NULL,
+                created_at_utc TEXT NOT NULL,
+                process_id INTEGER NULL,
+                process_started_utc TEXT NULL
             );
 
             CREATE INDEX ix_heartbeat_history_host_recorded
                 ON heartbeat_history(host_id, recorded_at_utc DESC);
             CREATE INDEX ix_host_commands_pending
                 ON host_commands(host_id, delivered_at_utc, created_at_utc);
-            PRAGMA user_version = 1;
+            PRAGMA user_version = 3;
+            """;
+        command.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
+    private void MigrateV1ToV2(SqliteConnection connection)
+    {
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            ALTER TABLE host_commands ADD COLUMN status TEXT NOT NULL DEFAULT 'Pending';
+            ALTER TABLE host_commands ADD COLUMN lease_expires_at_utc TEXT NULL;
+            ALTER TABLE host_commands ADD COLUMN lease_token TEXT NULL;
+            ALTER TABLE host_commands ADD COLUMN acknowledged_at_utc TEXT NULL;
+            ALTER TABLE host_commands ADD COLUMN succeeded INTEGER NULL;
+            ALTER TABLE host_commands ADD COLUMN result TEXT NULL;
+            UPDATE host_commands
+            SET status = CASE WHEN delivered_at_utc IS NULL THEN 'Pending' ELSE 'DeliveredLegacy' END,
+                acknowledged_at_utc = delivered_at_utc,
+                result = CASE WHEN delivered_at_utc IS NULL THEN NULL ELSE 'Migrated from v1; execution result was not tracked.' END;
+            CREATE TABLE managed_services (
+                id TEXT PRIMARY KEY COLLATE NOCASE,
+                name TEXT NOT NULL,
+                executable_path TEXT NOT NULL,
+                arguments TEXT NOT NULL,
+                working_directory TEXT NOT NULL,
+                created_at_utc TEXT NOT NULL
+            );
+            PRAGMA user_version = 2;
+            """;
+        command.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
+    private static void MigrateV2ToV3(SqliteConnection connection)
+    {
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            ALTER TABLE managed_services ADD COLUMN process_id INTEGER NULL;
+            ALTER TABLE managed_services ADD COLUMN process_started_utc TEXT NULL;
+            PRAGMA user_version = 3;
             """;
         command.ExecuteNonQuery();
         transaction.Commit();
@@ -319,7 +514,7 @@ public sealed class SqlitePanelStore : IPanelStore
         command.CommandText = """
             DELETE FROM heartbeat_history WHERE recorded_at_utc < $cutoff;
             DELETE FROM host_commands
-            WHERE delivered_at_utc IS NOT NULL AND delivered_at_utc < $cutoff;
+            WHERE acknowledged_at_utc IS NOT NULL AND acknowledged_at_utc < $cutoff;
             """;
         command.Parameters.AddWithValue("$cutoff", cutoff);
         command.ExecuteNonQuery();
@@ -364,4 +559,6 @@ public sealed class SqlitePanelStore : IPanelStore
 
     private static string Format(DateTimeOffset value) => value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
     private static DateTimeOffset Parse(string value) => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+    private static string? NormalizeResult(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Length <= 2000 ? value.Trim() : value[..2000];
 }

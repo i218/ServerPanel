@@ -94,24 +94,47 @@
                         <StackPanel><TextBlock Text="Applications" FontSize="16" FontWeight="SemiBold"/><TextBlock Text="Select a host to inspect and control it" Classes="label"/></StackPanel>
                         <Border Grid.Column="1" CornerRadius="12" Padding="9,4" Background="#172536" VerticalAlignment="Center"><TextBlock Text="LIVE" Foreground="#56D69A" FontSize="11" FontWeight="SemiBold"/></Border>
                     </Grid>
-                    <ListBox Grid.Row="1" ItemsSource="{Binding Hosts}" SelectedItem="{Binding SelectedHost}">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate x:DataType="vm:HostItemViewModel">
-                                <Border Padding="14" CornerRadius="9" Background="#172131" BorderBrush="#23344B" BorderThickness="1">
-                                    <Grid ColumnDefinitions="Auto,*,100,90" ColumnSpacing="14">
-                                        <Border Width="9" Height="9" CornerRadius="5" Background="{Binding StatusColor}" VerticalAlignment="Center"/>
-                                        <StackPanel Grid.Column="1" Spacing="3"><TextBlock Text="{Binding Name}" FontWeight="SemiBold"/><TextBlock Text="{Binding Address}" FontSize="11" Foreground="#71839C"/></StackPanel>
-                                        <StackPanel Grid.Column="2" Spacing="3"><TextBlock Text="{Binding Environment}" FontSize="11"/><TextBlock Text="{Binding LastSeen}" FontSize="11" Foreground="#71839C"/></StackPanel>
-                                        <StackPanel Grid.Column="3" Spacing="3"><TextBlock Text="{Binding Status}" Foreground="{Binding StatusColor}" FontSize="11" FontWeight="SemiBold"/><TextBlock Text="{Binding RequestRate}" FontSize="11" Foreground="#71839C"/></StackPanel>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
+                    <TabControl Grid.Row="1">
+                        <TabItem Header="Connected hosts">
+                            <ListBox ItemsSource="{Binding Hosts}" SelectedItem="{Binding SelectedHost}" Background="Transparent">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:HostItemViewModel">
+                                        <Border Padding="14" CornerRadius="9" Background="#172131" BorderBrush="#23344B" BorderThickness="1">
+                                            <Grid ColumnDefinitions="Auto,*,100,90" ColumnSpacing="14">
+                                                <Border Width="9" Height="9" CornerRadius="5" Background="{Binding StatusColor}" VerticalAlignment="Center"/>
+                                                <StackPanel Grid.Column="1" Spacing="3"><TextBlock Text="{Binding Name}" FontWeight="SemiBold"/><TextBlock Text="{Binding Address}" FontSize="11" Foreground="#71839C"/></StackPanel>
+                                                <StackPanel Grid.Column="2" Spacing="3"><TextBlock Text="{Binding Environment}" FontSize="11"/><TextBlock Text="{Binding LastSeen}" FontSize="11" Foreground="#71839C"/></StackPanel>
+                                                <StackPanel Grid.Column="3" Spacing="3"><TextBlock Text="{Binding Status}" Foreground="{Binding StatusColor}" FontSize="11" FontWeight="SemiBold"/><TextBlock Text="{Binding RequestRate}" FontSize="11" Foreground="#71839C"/></StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </TabItem>
+                        <TabItem Header="Local services">
+                            <Grid RowDefinitions="Auto,*">
+                                <Button Content="Add executable…" HorizontalAlignment="Stretch" Margin="4,8,4,12" Click="AddManagedServiceClick"/>
+                                <ListBox Grid.Row="1" ItemsSource="{Binding ManagedServices}" SelectedItem="{Binding SelectedManagedService}" Background="Transparent">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:ManagedServiceItemViewModel">
+                                            <Border Padding="14" CornerRadius="9" Background="#172131" BorderBrush="#23344B" BorderThickness="1">
+                                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                                    <Border Width="9" Height="9" CornerRadius="5" Background="{Binding StatusColor}" VerticalAlignment="Center"/>
+                                                    <StackPanel Grid.Column="1" Spacing="3"><TextBlock Text="{Binding Name}" FontWeight="SemiBold"/><TextBlock Text="{Binding ExecutablePath}" FontSize="10" Foreground="#71839C" TextTrimming="CharacterEllipsis"/></StackPanel>
+                                                    <TextBlock Grid.Column="2" Text="{Binding Status}" Foreground="{Binding StatusColor}" FontSize="11" VerticalAlignment="Center"/>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Grid>
+                        </TabItem>
+                    </TabControl>
                 </Grid>
             </Border>
 
-            <Border Grid.Column="1" Classes="card">
+            <Grid Grid.Column="1">
+            <Border Classes="card" IsVisible="{Binding HasSelectedHost}">
                 <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
                     <StackPanel Spacing="4"><TextBlock Text="Host details" Classes="label"/><TextBlock Text="{Binding SelectedHost.Name, FallbackValue=No host selected}" FontSize="21" FontWeight="SemiBold"/><TextBlock Text="{Binding SelectedHost.Id}" FontSize="11" Foreground="#63748D"/></StackPanel>
                     <Grid Grid.Row="1" Margin="0,22,0,0" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" RowSpacing="14">
@@ -147,6 +170,43 @@
                     <Border Grid.Row="5" VerticalAlignment="Bottom" Background="#161D2C" CornerRadius="8" Padding="12" Margin="0,16,0,0"><TextBlock Text="Commands are queued until the host polls the API." Foreground="#7F91AA" FontSize="11" TextWrapping="Wrap"/></Border>
                 </Grid>
             </Border>
+            <Border Classes="card" IsVisible="{Binding HasSelectedManagedService}">
+                <Grid RowDefinitions="Auto,Auto,Auto,Auto,*">
+                    <StackPanel Spacing="5">
+                        <TextBlock Text="LOCAL SERVICE" Classes="label"/>
+                        <TextBlock Text="{Binding SelectedManagedService.Name}" FontSize="21" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding SelectedManagedService.ExecutablePath}" FontSize="11" Foreground="#71839C" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <Border Grid.Row="1" Margin="0,22,0,0" Background="#0E1724" CornerRadius="8" Padding="14">
+                        <StackPanel Spacing="5">
+                            <TextBlock Text="PROCESS STATUS" Classes="label"/>
+                            <TextBlock Text="{Binding ManagedServiceStatus}" FontSize="18"/>
+                        </StackPanel>
+                    </Border>
+                    <StackPanel Grid.Row="2" Margin="0,18,0,0" Spacing="7">
+                        <TextBlock Text="STARTUP SETTINGS" Classes="label"/>
+                        <TextBlock Text="Arguments" FontSize="11" Foreground="#9BAAC0"/>
+                        <TextBox Text="{Binding ManagedServiceArguments, Mode=TwoWay}" PlaceholderText="--config server.cfg"/>
+                        <TextBlock Text="Working directory" FontSize="11" Foreground="#9BAAC0" Margin="0,4,0,0"/>
+                        <TextBox Text="{Binding ManagedServiceWorkingDirectory, Mode=TwoWay}"/>
+                        <Button Classes="action" Command="{Binding SaveManagedServiceSettingsCommand}" Content="Save launch settings" HorizontalAlignment="Left"/>
+                    </StackPanel>
+                    <StackPanel Grid.Row="3" Margin="0,18,0,0" Spacing="9">
+                        <TextBlock Text="CONTROLS" Classes="label"/>
+                        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                            <Button Classes="action" Command="{Binding StartManagedServiceCommand}" Content="Start"/>
+                            <Button Grid.Column="1" Classes="action" Command="{Binding RestartManagedServiceCommand}" Content="Restart"/>
+                            <Button Grid.Column="2" Classes="action" Command="{Binding StopManagedServiceCommand}" Content="Stop"/>
+                        </Grid>
+                        <Button Classes="action" Command="{Binding RemoveManagedServiceCommand}" Content="Remove profile" HorizontalAlignment="Left"/>
+                        <TextBlock Text="{Binding LastAction}" Foreground="#71839C" FontSize="11" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <Border Grid.Row="4" VerticalAlignment="Bottom" Background="#161D2C" CornerRadius="8" Padding="12" Margin="0,16,0,0">
+                        <TextBlock Text="ServerPanel starts only the selected executable and can stop only processes launched by this panel." Foreground="#7F91AA" FontSize="11" TextWrapping="Wrap"/>
+                    </Border>
+                </Grid>
+            </Border>
+            </Grid>
         </Grid>
     </Grid>
 </Window>

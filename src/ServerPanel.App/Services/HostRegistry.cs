@@ -7,7 +7,8 @@ public sealed class HostRegistry
 {
     private static readonly HashSet<string> AllowedActions = new(StringComparer.OrdinalIgnoreCase) { "start", "stop", "restart" };
     private readonly ConcurrentDictionary<string, HostSnapshot> _hosts = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, ConcurrentQueue<HostCommand>> _commands = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, HostCommand> _commandHistory = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, string> _commandHosts = new(StringComparer.OrdinalIgnoreCase);
     private readonly IPanelStore? _store;
     private readonly TimeProvider _timeProvider;
 
@@ -55,26 +56,78 @@ public sealed class HostRegistry
         if (_store is not null)
             _store.EnqueueCommand(hostId, command);
         else
-            _commands.GetOrAdd(hostId, _ => new ConcurrentQueue<HostCommand>()).Enqueue(command);
+        {
+            _commandHistory[command.Id] = command;
+            _commandHosts[command.Id] = hostId;
+        }
         return command;
     }
 
-    public IReadOnlyList<HostCommand> DequeueCommands(string hostId)
+    public IReadOnlyList<HostCommand> LeaseCommands(string hostId, TimeSpan? leaseDuration = null)
     {
         if (_store is not null)
-            return _store.DequeueCommands(hostId);
+            return _store.LeaseCommands(hostId, leaseDuration ?? TimeSpan.FromSeconds(30));
 
-        if (!_commands.TryGetValue(hostId, out var queue)) return Array.Empty<HostCommand>();
+        var now = _timeProvider.GetUtcNow();
         var result = new List<HostCommand>();
-        while (queue.TryDequeue(out var command)) result.Add(command);
+        foreach (var command in _commandHistory.Values
+                     .Where(command => _commandHosts.TryGetValue(command.Id, out var commandHost) &&
+                                       string.Equals(commandHost, hostId, StringComparison.OrdinalIgnoreCase))
+                     .Where(command => command.Status == "Pending" ||
+                                       command.Status == "Leased" && command.LeaseExpiresAtUtc <= now)
+                     .OrderBy(command => command.CreatedAtUtc).Take(100))
+        {
+            var leased = command with
+            {
+                Status = "Leased",
+                LeaseExpiresAtUtc = now + (leaseDuration ?? TimeSpan.FromSeconds(30)),
+                LeaseToken = Guid.NewGuid().ToString("N"),
+            };
+            if (_commandHistory.TryUpdate(command.Id, leased, command))
+                result.Add(leased);
+        }
         return result;
     }
+
+    public bool AcknowledgeCommand(string hostId, string commandId, CommandAcknowledgement acknowledgement)
+    {
+        if (_store is not null)
+            return _store.AcknowledgeCommand(hostId, commandId, acknowledgement);
+        if (!_commandHosts.TryGetValue(commandId, out var commandHost) ||
+            !string.Equals(commandHost, hostId, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!_commandHistory.TryGetValue(commandId, out var command) || command.Status != "Leased" ||
+            !string.Equals(command.LeaseToken, acknowledgement.LeaseToken, StringComparison.Ordinal) ||
+            command.LeaseExpiresAtUtc is not { } leaseExpiry || leaseExpiry <= _timeProvider.GetUtcNow())
+            return false;
+        var updated = command with
+        {
+            Status = acknowledgement.Succeeded ? "Acknowledged" : "Failed",
+            LeaseExpiresAtUtc = null,
+            LeaseToken = null,
+            AcknowledgedAtUtc = _timeProvider.GetUtcNow(),
+            Succeeded = acknowledgement.Succeeded,
+            Result = string.IsNullOrWhiteSpace(acknowledgement.Result)
+                ? null
+                : acknowledgement.Result.Length <= 2000 ? acknowledgement.Result.Trim() : acknowledgement.Result[..2000],
+        };
+        return _commandHistory.TryUpdate(commandId, updated, command);
+    }
+
+    public IReadOnlyList<HostCommand> GetCommandHistory(string hostId, int limit = 100) =>
+        _store?.GetCommandHistory(hostId, Math.Clamp(limit, 1, 500)) ?? _commandHistory.Values
+            .Where(command => _commandHosts.TryGetValue(command.Id, out var commandHost) &&
+                              string.Equals(commandHost, hostId, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(command => command.CreatedAtUtc).Take(Math.Clamp(limit, 1, 500)).ToArray();
+
+    public IReadOnlyList<HostCommand> DequeueCommands(string hostId) => LeaseCommands(hostId);
 
     public IReadOnlyList<HeartbeatSample> GetHeartbeatHistory(string hostId, int limit = 120) =>
         _store?.GetHeartbeatHistory(hostId, Math.Clamp(limit, 1, 1000)) ?? Array.Empty<HeartbeatSample>();
 
     public StorageInfo GetStorageInfo() =>
-        _store?.GetStorageInfo() ?? new StorageInfo("Memory", string.Empty, 0, 0, _commands.Values.Sum(queue => queue.Count));
+        _store?.GetStorageInfo() ?? new StorageInfo("Memory", string.Empty, 0, 0,
+            _commandHistory.Values.Count(command => command.Status == "Pending"));
 
     public PanelSummary GetSummary(TimeSpan? onlineWindow = null)
     {

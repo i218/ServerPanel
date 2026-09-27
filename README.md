@@ -9,6 +9,8 @@
 - агрегаты по всем подключенным приложениям;
 - встроенный HTTP API на `http://127.0.0.1:5088`;
 - очередь команд `start`, `stop`, `restart`;
+- аренда команд с подтверждением исполнения и повторной выдачей после таймаута;
+- локальные профили приложений с запуском и остановкой процессов из GUI;
 - event-driven обновление интерфейса сразу после каждого heartbeat;
 - фоновое обновление временных статусов `ONLINE / STALE / OFFLINE` без ручной кнопки;
 - SQLite-память последних состояний, истории метрик и недоставленных команд.
@@ -21,7 +23,7 @@ dotnet run --project src/ServerPanel.App
 
 Приложение работает через системный трей и не занимает место в панели задач. Закрытие окна скрывает панель, но оставляет API запущенным. Нажмите на значок ServerPanel в трее, чтобы вернуть окно; для полного завершения выберите `Выход` в контекстном меню значка.
 
-API намеренно слушает только loopback. Выставлять его в сеть без TLS, аутентификации и авторизации нельзя.
+API намеренно слушает только loopback. Текущий сценарий — локальная панель для ботов, сайтов, фоновых приложений и игровых серверов на этой машине. Выставлять API в сеть нельзя.
 
 По умолчанию данные сохраняются в `%LOCALAPPDATA%\ServerPanel\serverpanel.db`. История heartbeat и журнал доставленных команд хранятся 30 дней; последний снимок каждого хоста остаётся до явного удаления в будущей административной функции.
 
@@ -57,7 +59,7 @@ Content-Type: application/json
 }
 ```
 
-Затем забирает накопленные команды. Каждая команда возвращается только один раз:
+Затем забирает команды в аренду. У команды стабильный `id` и временный `leaseToken`; хост подтверждает результат через ACK. Если подтверждение не пришло за 30 секунд, панель выдаёт команду снова. Поэтому доставка имеет семантику at-least-once: обработчик обязан быть идемпотентным по `id`.
 
 ```http
 GET http://127.0.0.1:5088/api/hosts/public-web/commands
@@ -86,9 +88,31 @@ while (!stoppingToken.IsCancellationRequested)
 
     var commands = await http.GetFromJsonAsync<HostCommand[]>(
         "/api/hosts/public-web/commands", stoppingToken) ?? [];
-    // Применить разрешенные команды внутри собственного процесса.
+    foreach (var command in commands)
+    {
+        var succeeded = false;
+        string? result;
+        try
+        {
+            await HandleCommandAsync(command, stoppingToken); // allowlist + идемпотентность по Id
+            succeeded = true;
+            result = "completed";
+        }
+        catch (Exception exception)
+        {
+            result = exception.GetType().Name;
+        }
+
+        using var ack = await http.PostAsJsonAsync(
+            $"/api/hosts/public-web/commands/{command.Id}/ack",
+            new { leaseToken = command.LeaseToken, succeeded, result }, stoppingToken);
+        ack.EnsureSuccessStatusCode();
+    }
     await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
 }
+
+public sealed record HostCommand(string Id, string Action, DateTimeOffset CreatedAtUtc,
+    string Status, DateTimeOffset LeaseExpiresAtUtc, string LeaseToken);
 ```
 
 Дополнительные endpoints:
@@ -101,6 +125,8 @@ while (!stoppingToken.IsCancellationRequested)
 | `GET` | `/api/storage` | Состояние длительного хранилища |
 | `GET` | `/api/hosts/{id}/history?limit=120` | История метрик хоста, до 1000 samples |
 | `POST` | `/api/hosts/{id}/commands` | Положить команду в очередь |
+| `GET` | `/api/hosts/{id}/commands/history?limit=100` | История состояний команд |
+| `POST` | `/api/hosts/{id}/commands/{commandId}/ack` | Подтвердить успех или ошибку для действующей аренды |
 
 ## Проверка
 
@@ -109,4 +135,4 @@ dotnet build ServerPanel.slnx -c Debug
 dotnet test ServerPanel.slnx -c Debug --no-build
 ```
 
-Следующий security-срез — API-key/подпись для хостов и отдельная модель разрешений на управляющие команды. SQLite-файл сейчас не зашифрован: не отправляйте в heartbeat секреты, токены или персональные данные.
+Локальные профили запуска хранят EXE, аргументы и рабочую папку в SQLite. Процессы продолжают работать после выхода из панели; при следующем запуске ServerPanel подключается к сохранённому PID только если совпали путь к EXE и время старта. Чужие процессы по имени не ищутся. Автозапуск при входе и автоматическое восстановление упавших приложений пока не настраиваются. Подробный вектор развития находится в [roadmap](docs/планы/развитие.md). SQLite-файл не зашифрован: не отправляйте в heartbeat секреты, токены или персональные данные.

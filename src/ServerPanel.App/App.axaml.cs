@@ -12,6 +12,7 @@ public partial class App : Application
 {
     private readonly SqlitePanelStore _store;
     private readonly HostRegistry _registry;
+    private readonly ManagedServiceManager _managedServices;
     private readonly PanelConfiguration _configuration;
     private PanelApiServer? _apiServer;
     private MainWindow? _mainWindow;
@@ -23,6 +24,7 @@ public partial class App : Application
         _configuration = PanelConfiguration.FromEnvironment();
         _store = new SqlitePanelStore(_configuration.DatabasePath, _configuration.RetentionDays);
         _registry = new HostRegistry(_store);
+        _managedServices = new ManagedServiceManager(_store);
     }
 
     public override void Initialize()
@@ -36,7 +38,7 @@ public partial class App : Application
         {
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             _apiServer = new PanelApiServer(_registry, _configuration.ApiPort);
-            _mainViewModel = new MainWindowViewModel(_registry, _configuration.ApiAddress);
+            _mainViewModel = new MainWindowViewModel(_registry, _managedServices, _configuration.ApiAddress);
             _ = StartApiAsync(_apiServer, _mainViewModel);
             _mainWindow = new MainWindow
             {
@@ -54,6 +56,7 @@ public partial class App : Application
             desktop.Exit += (_, _) =>
             {
                 _mainViewModel.Dispose();
+                _managedServices.Dispose();
                 _apiServer.DisposeAsync().AsTask().GetAwaiter().GetResult();
                 _store.Dispose();
             };

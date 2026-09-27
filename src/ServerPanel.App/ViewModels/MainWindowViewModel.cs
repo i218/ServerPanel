@@ -10,6 +10,7 @@ namespace ServerPanel.App.ViewModels;
 public partial class MainWindowViewModel : ViewModelBase, IDisposable
 {
     private readonly HostRegistry _registry;
+    private readonly ManagedServiceManager _managedServices;
     private readonly DispatcherTimer? _statusTimer;
     private int _heartbeatRefreshPending;
 
@@ -22,23 +23,34 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private string _storageStatus = "No stored samples";
     [ObservableProperty] private string _apiStatus = "API starting";
     [ObservableProperty] private string _apiStatusColor = "#F6C85F";
+    [ObservableProperty] private ManagedServiceItemViewModel? _selectedManagedService;
+    [ObservableProperty] private bool _hasSelectedHost;
+    [ObservableProperty] private bool _hasSelectedManagedService;
+    [ObservableProperty] private string _managedServiceStatus = "Select a local service";
+    [ObservableProperty] private string _managedServiceArguments = string.Empty;
+    [ObservableProperty] private string _managedServiceWorkingDirectory = string.Empty;
 
     public ObservableCollection<HostItemViewModel> Hosts { get; } = [];
+    public ObservableCollection<ManagedServiceItemViewModel> ManagedServices { get; } = [];
     public ObservableCollection<MetricBarViewModel> CpuHistory { get; } = [];
     [ObservableProperty] private string _historySummary = "No stored history";
     public string ApiAddress { get; }
     public string StorageDescription => _registry.StorageDescription;
 
-    public MainWindowViewModel() : this(new HostRegistry(), "http://127.0.0.1:5088", false) { }
+    public MainWindowViewModel() : this(new HostRegistry(), new ManagedServiceManager(null), "http://127.0.0.1:5088", false) { }
 
-    public MainWindowViewModel(HostRegistry registry, string apiAddress = "http://127.0.0.1:5088", bool startStatusTimer = true)
+    public MainWindowViewModel(HostRegistry registry, ManagedServiceManager managedServices,
+        string apiAddress = "http://127.0.0.1:5088", bool startStatusTimer = true)
     {
         _registry = registry;
+        _managedServices = managedServices;
         ApiAddress = apiAddress;
         RefreshFromRegistry();
+        RefreshManagedServices();
         if (startStatusTimer)
         {
             _registry.HeartbeatRecorded += OnHeartbeatRecorded;
+            _managedServices.StateChanged += OnManagedServiceStateChanged;
             _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             _statusTimer.Tick += (_, _) => RefreshFromRegistry();
             _statusTimer.Start();
@@ -48,6 +60,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public void Dispose()
     {
         _registry.HeartbeatRecorded -= OnHeartbeatRecorded;
+        _managedServices.StateChanged -= OnManagedServiceStateChanged;
         _statusTimer?.Stop();
     }
 
@@ -82,7 +95,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         var selectedId = SelectedHost?.Id;
         Hosts.Clear();
         foreach (var snapshot in _registry.GetHosts()) Hosts.Add(new HostItemViewModel(snapshot));
-        SelectedHost = Hosts.FirstOrDefault(x => x.Id == selectedId) ?? Hosts.FirstOrDefault();
+        if (SelectedManagedService is null)
+            SelectedHost = Hosts.FirstOrDefault(x => x.Id == selectedId) ?? Hosts.FirstOrDefault();
         var summary = _registry.GetSummary();
         TotalHosts = summary.TotalHosts;
         OnlineHosts = summary.OnlineHosts;
@@ -90,10 +104,39 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         AverageCpu = $"{summary.AverageCpuPercent:N0}%";
         var storage = _registry.GetStorageInfo();
         StorageStatus = $"{storage.StoredHeartbeatSamples:N0} samples · {storage.PendingCommands:N0} queued";
+        RefreshManagedServices();
+    }
+
+    private void RefreshManagedServices()
+    {
+        var selectedId = SelectedManagedService?.Id;
+        ManagedServices.Clear();
+        foreach (var service in _managedServices.GetServices())
+            ManagedServices.Add(new ManagedServiceItemViewModel(service));
+        if (selectedId is not null)
+            SelectedManagedService = ManagedServices.FirstOrDefault(service => service.Id == selectedId);
+    }
+
+    private void OnManagedServiceStateChanged(object? sender, EventArgs eventArgs) =>
+        Dispatcher.UIThread.Post(RefreshManagedServices);
+
+    partial void OnSelectedManagedServiceChanged(ManagedServiceItemViewModel? value)
+    {
+        HasSelectedManagedService = value is not null;
+        ManagedServiceStatus = value is null
+            ? "Select a local service"
+            : value.IsRunning ? $"Running · PID {value.ProcessId}" : value.LastExit ?? "Stopped";
+        ManagedServiceArguments = value?.Arguments ?? string.Empty;
+        ManagedServiceWorkingDirectory = value?.WorkingDirectory ?? string.Empty;
+        if (value is not null && SelectedHost is not null)
+            SelectedHost = null;
     }
 
     partial void OnSelectedHostChanged(HostItemViewModel? value)
     {
+        HasSelectedHost = value is not null;
+        if (value is not null && SelectedManagedService is not null)
+            SelectedManagedService = null;
         CpuHistory.Clear();
         if (value is null)
         {
@@ -125,9 +168,116 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand] private void StartHost() => SendCommand("start");
     [RelayCommand] private void StopHost() => SendCommand("stop");
     [RelayCommand] private void RestartHost() => SendCommand("restart");
+
+    public void AddManagedService(string executablePath)
+    {
+        try
+        {
+            var profile = _managedServices.AddExecutable(executablePath);
+            RefreshManagedServices();
+            SelectedManagedService = ManagedServices.FirstOrDefault(service => service.Id == profile.Id);
+            LastAction = $"Added local service {profile.Name}";
+        }
+        catch (Exception exception) { LastAction = exception.Message; }
+    }
+
+    [RelayCommand]
+    private Task StartManagedService()
+    {
+        if (SelectedManagedService is null) { LastAction = "Select a local service first"; return Task.CompletedTask; }
+        var id = SelectedManagedService.Id;
+        return RunManagedServiceAction(() => _managedServices.Start(id), "Started");
+    }
+
+    [RelayCommand]
+    private Task StopManagedService()
+    {
+        if (SelectedManagedService is null) { LastAction = "Select a local service first"; return Task.CompletedTask; }
+        var id = SelectedManagedService.Id;
+        return RunManagedServiceAction(() => _managedServices.Stop(id), "Stopped");
+    }
+
+    [RelayCommand]
+    private Task RestartManagedService()
+    {
+        if (SelectedManagedService is null) { LastAction = "Select a local service first"; return Task.CompletedTask; }
+        var id = SelectedManagedService.Id;
+        return RunManagedServiceAction(() => _managedServices.Restart(id), "Restarted");
+    }
+
+    [RelayCommand]
+    private void RemoveManagedService()
+    {
+        if (SelectedManagedService is null) { LastAction = "Select a local service first"; return; }
+        var service = SelectedManagedService;
+        try
+        {
+            _managedServices.Remove(service.Id);
+            SelectedManagedService = null;
+            RefreshManagedServices();
+            LastAction = $"Removed {service.Name}";
+        }
+        catch (Exception exception) { LastAction = exception.Message; }
+    }
+
+    [RelayCommand]
+    private void SaveManagedServiceSettings()
+    {
+        if (SelectedManagedService is null) { LastAction = "Select a local service first"; return; }
+        try
+        {
+            var selectedId = SelectedManagedService.Id;
+            _managedServices.UpdateLaunchSettings(selectedId, ManagedServiceArguments, ManagedServiceWorkingDirectory);
+            RefreshManagedServices();
+            SelectedManagedService = ManagedServices.FirstOrDefault(service => service.Id == selectedId);
+            LastAction = $"Saved launch settings for {SelectedManagedService?.Name}";
+        }
+        catch (Exception exception) { LastAction = exception.Message; }
+    }
+
+    private async Task RunManagedServiceAction(Action action, string verb)
+    {
+        var serviceName = SelectedManagedService?.Name ?? "service";
+        LastAction = $"{verb} {serviceName}…";
+        try
+        {
+            await Task.Run(action);
+            RefreshManagedServices();
+            LastAction = $"{verb} {serviceName}";
+        }
+        catch (Exception exception) { LastAction = exception.Message; }
+    }
 }
 
 public sealed record MetricBarViewModel(double Height, double CpuPercent);
+
+public sealed class ManagedServiceItemViewModel
+{
+    public ManagedServiceItemViewModel(ManagedServiceSnapshot snapshot)
+    {
+        Id = snapshot.Profile.Id;
+        Name = snapshot.Profile.Name;
+        ExecutablePath = snapshot.Profile.ExecutablePath;
+        Arguments = snapshot.Profile.Arguments;
+        WorkingDirectory = snapshot.Profile.WorkingDirectory;
+        IsRunning = snapshot.IsRunning;
+        ProcessId = snapshot.ProcessId;
+        Status = snapshot.Status;
+        StatusColor = IsRunning ? "#56D69A" : "#71839C";
+        LastExit = snapshot.LastExit;
+    }
+
+    public string Id { get; }
+    public string Name { get; }
+    public string ExecutablePath { get; }
+    public string Arguments { get; }
+    public string WorkingDirectory { get; }
+    public bool IsRunning { get; }
+    public int? ProcessId { get; }
+    public string Status { get; }
+    public string StatusColor { get; }
+    public string? LastExit { get; }
+}
 
 public sealed class HostItemViewModel
 {

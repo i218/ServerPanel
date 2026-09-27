@@ -9,7 +9,15 @@ public sealed record HostSnapshot(string Id, string Name, string Environment, st
     long UptimeSeconds, string Version, string Health, DateTimeOffset LastSeenUtc);
 
 public sealed record CommandRequest(string Action);
-public sealed record HostCommand(string Id, string Action, DateTimeOffset CreatedAtUtc);
+public sealed record HostCommand(string Id, string Action, DateTimeOffset CreatedAtUtc,
+    string Status = "Pending", DateTimeOffset? LeaseExpiresAtUtc = null, string? LeaseToken = null,
+    DateTimeOffset? AcknowledgedAtUtc = null, bool? Succeeded = null, string? Result = null);
+public sealed record CommandAcknowledgement(string LeaseToken, bool Succeeded, string? Result = null);
+public sealed record ManagedServiceProfile(string Id, string Name, string ExecutablePath,
+    string Arguments, string WorkingDirectory, DateTimeOffset CreatedAtUtc,
+    int? ProcessId = null, DateTimeOffset? ProcessStartedUtc = null);
+public sealed record ManagedServiceSnapshot(ManagedServiceProfile Profile, bool IsRunning, int? ProcessId,
+    string Status, string? LastExit);
 public sealed record PanelSummary(int TotalHosts, int OnlineHosts, double RequestsPerMinute, double AverageCpuPercent);
 
 public sealed record HeartbeatSample(

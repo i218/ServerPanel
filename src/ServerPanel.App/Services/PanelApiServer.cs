@@ -34,6 +34,8 @@ public sealed class PanelApiServer : IAsyncDisposable
         app.MapGet("/api/storage", () => Results.Ok(_registry.GetStorageInfo()));
         app.MapGet("/api/hosts/{id}/history", (string id, int? limit) =>
             Results.Ok(_registry.GetHeartbeatHistory(id, limit ?? 120)));
+        app.MapGet("/api/hosts/{id}/commands/history", (string id, int? limit) =>
+            Results.Ok(_registry.GetCommandHistory(id, limit ?? 100)));
         app.MapPost("/api/hosts/{id}/heartbeat", (string id, HeartbeatRequest heartbeat) =>
         {
             try { return Results.Ok(_registry.RecordHeartbeat(id, heartbeat)); }
@@ -45,7 +47,15 @@ public sealed class PanelApiServer : IAsyncDisposable
             catch (KeyNotFoundException e) { return Results.NotFound(new { error = e.Message }); }
             catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
         });
-        app.MapGet("/api/hosts/{id}/commands", (string id) => Results.Ok(_registry.DequeueCommands(id)));
+        app.MapGet("/api/hosts/{id}/commands", (string id) => Results.Ok(_registry.LeaseCommands(id)));
+        app.MapPost("/api/hosts/{id}/commands/{commandId}/ack", (string id, string commandId, CommandAcknowledgement? acknowledgement) =>
+        {
+            if (acknowledgement is null || string.IsNullOrWhiteSpace(acknowledgement.LeaseToken))
+                return Results.BadRequest(new { error = "A leaseToken is required." });
+            return _registry.AcknowledgeCommand(id, commandId, acknowledgement)
+                ? Results.NoContent()
+                : Results.Conflict(new { error = "Command lease is missing, expired, or already acknowledged." });
+        });
         try
         {
             await app.StartAsync(cancellationToken);
