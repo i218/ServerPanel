@@ -6,20 +6,45 @@ namespace ServerPanel.App.Services;
 
 public sealed class ManagedServiceManager : IDisposable
 {
+    private const long MaxLogBytes = 5 * 1024 * 1024;
+    private const int LogArchiveCount = 3;
     private readonly IPanelStore? _store;
+    private readonly string? _logsRoot;
     private readonly ConcurrentDictionary<string, Process> _processes = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _lastExit = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, object> _serviceGates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, object> _logGates = new(StringComparer.OrdinalIgnoreCase);
 
     public event EventHandler? StateChanged;
 
-    public ManagedServiceManager(IPanelStore? store) => _store = store;
+    public ManagedServiceManager(IPanelStore? store)
+    {
+        _store = store;
+        _logsRoot = store is null ? null : Path.Combine(Path.GetDirectoryName(store.DatabasePath)!, "logs");
+    }
 
     public IReadOnlyList<ManagedServiceSnapshot> GetServices()
     {
         if (_store is null) return Array.Empty<ManagedServiceSnapshot>();
 
         return _store.LoadManagedServices().Select(GetServiceSnapshot).ToArray();
+    }
+
+    public IReadOnlyList<ManagedServiceEvent> GetEvents(string serviceId, int limit = 30) =>
+        RequireStore().GetManagedServiceEvents(serviceId, limit);
+
+    public string GetLogDirectory(string serviceId)
+    {
+        _ = FindProfile(serviceId);
+        var directory = Path.Combine(_logsRoot ?? throw new InvalidOperationException("Log storage is unavailable."), serviceId);
+        Directory.CreateDirectory(directory);
+        return directory;
+    }
+
+    public void OpenLogDirectory(string serviceId)
+    {
+        var directory = GetLogDirectory(serviceId);
+        Process.Start(new ProcessStartInfo { FileName = directory, UseShellExecute = true });
     }
 
     private ManagedServiceSnapshot GetServiceSnapshot(ManagedServiceProfile profile)
@@ -62,6 +87,7 @@ public sealed class ManagedServiceManager : IDisposable
         var profile = new ManagedServiceProfile(Guid.NewGuid().ToString("N"), name, path, string.Empty,
             Path.GetDirectoryName(path)!, DateTimeOffset.UtcNow);
         RequireStore().SaveManagedService(profile);
+        RecordEvent(profile.Id, "Profile", "Local service profile added");
         NotifyChanged();
         return profile;
     }
@@ -98,14 +124,31 @@ public sealed class ManagedServiceManager : IDisposable
                 WorkingDirectory = profile.WorkingDirectory,
                 UseShellExecute = false,
                 CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
             },
             EnableRaisingEvents = true,
         };
         process.Exited += (_, _) => OnProcessExited(id, process);
-        if (!process.Start())
+        var logDirectory = GetLogDirectory(id);
+        var standardOutputPath = Path.Combine(logDirectory, "stdout.log");
+        var standardErrorPath = Path.Combine(logDirectory, "stderr.log");
+        process.OutputDataReceived += (_, eventArgs) => AppendLogLine(standardOutputPath, eventArgs.Data);
+        process.ErrorDataReceived += (_, eventArgs) => AppendLogLine(standardErrorPath, eventArgs.Data);
+        AppendLogLine(standardOutputPath, $"--- {DateTimeOffset.Now:O} starting {profile.Name} ---");
+        AppendLogLine(standardErrorPath, $"--- {DateTimeOffset.Now:O} starting {profile.Name} ---");
+        try
+        {
+            if (!process.Start())
+                throw new InvalidOperationException($"Could not start '{profile.Name}'.");
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+        }
+        catch (Exception exception)
         {
             process.Dispose();
-            throw new InvalidOperationException($"Could not start '{profile.Name}'.");
+            RecordEvent(id, "Error", $"Start failed: {exception.GetType().Name}");
+            throw;
         }
 
         var runningProfile = profile with
@@ -135,6 +178,7 @@ public sealed class ManagedServiceManager : IDisposable
             throw new InvalidOperationException($"'{profile.Name}' is already being started.");
         }
         _lastExit.TryRemove(id, out _);
+        RecordEvent(id, "Started", $"Process started with PID {process.Id}");
         if (process.HasExited) OnProcessExited(id, process);
         NotifyChanged();
     }
@@ -159,6 +203,7 @@ public sealed class ManagedServiceManager : IDisposable
                     throw new TimeoutException("Managed process did not stop within 5 seconds.");
             }
             _lastExit[id] = "Stopped by ServerPanel";
+            RecordEvent(id, "Stopped", "Process stopped by ServerPanel");
             ClearPersistedProcess(id);
         }
         finally
@@ -194,6 +239,7 @@ public sealed class ManagedServiceManager : IDisposable
                 Arguments = arguments.Trim(),
                 WorkingDirectory = normalizedWorkingDirectory,
             });
+            RecordEvent(id, "Settings", "Launch settings updated");
             NotifyChanged();
         }
     }
@@ -240,6 +286,7 @@ public sealed class ManagedServiceManager : IDisposable
             try { result = $"Exited with code {process.ExitCode}"; }
             catch (InvalidOperationException) { result = "Process exited"; }
             _lastExit[id] = result;
+            RecordEvent(id, "Exited", result);
             ClearPersistedProcess(id);
             NotifyChanged();
         }
@@ -272,6 +319,7 @@ public sealed class ManagedServiceManager : IDisposable
                 process.Dispose();
                 return _processes.GetValueOrDefault(profile.Id);
             }
+            RecordEvent(profile.Id, "Attached", $"Reattached to running process PID {process.Id}");
             return process;
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or
@@ -298,6 +346,50 @@ public sealed class ManagedServiceManager : IDisposable
     }
 
     private object GetServiceGate(string id) => _serviceGates.GetOrAdd(id, static _ => new object());
+
+    private void RecordEvent(string serviceId, string kind, string message)
+    {
+        try
+        {
+            _store?.AddManagedServiceEvent(new ManagedServiceEvent(Guid.NewGuid().ToString("N"), serviceId,
+                kind, message, DateTimeOffset.UtcNow));
+        }
+        catch (Exception exception)
+        {
+            Trace.WriteLine($"ServerPanel could not persist a managed service event: {exception}");
+        }
+    }
+
+    private void AppendLogLine(string path, string? line)
+    {
+        if (line is null) return;
+        try
+        {
+            lock (_logGates.GetOrAdd(path, static _ => new object()))
+            {
+                RotateLogIfNeeded(path);
+                File.AppendAllText(path, $"[{DateTimeOffset.Now:O}] {line}{Environment.NewLine}");
+            }
+        }
+        catch (Exception exception)
+        {
+            Trace.WriteLine($"ServerPanel could not append process output: {exception}");
+        }
+    }
+
+    private static void RotateLogIfNeeded(string path)
+    {
+        if (!File.Exists(path) || new FileInfo(path).Length < MaxLogBytes) return;
+
+        var oldest = $"{path}.{LogArchiveCount}";
+        if (File.Exists(oldest)) File.Delete(oldest);
+        for (var archive = LogArchiveCount - 1; archive >= 1; archive--)
+        {
+            var source = $"{path}.{archive}";
+            if (File.Exists(source)) File.Move(source, $"{path}.{archive + 1}");
+        }
+        File.Move(path, $"{path}.1");
+    }
 
     private void NotifyChanged() => StateChanged?.Invoke(this, EventArgs.Empty);
 }

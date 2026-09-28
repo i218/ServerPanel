@@ -6,7 +6,7 @@ namespace ServerPanel.App.Services;
 
 public sealed class SqlitePanelStore : IPanelStore
 {
-    private const int SchemaVersion = 3;
+    private const int SchemaVersion = 4;
     private readonly object _gate = new();
     private readonly string _connectionString;
     private readonly TimeProvider _timeProvider;
@@ -311,6 +311,49 @@ public sealed class SqlitePanelStore : IPanelStore
         }
     }
 
+    public void AddManagedServiceEvent(ManagedServiceEvent serviceEvent)
+    {
+        lock (_gate)
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO managed_service_events (id, service_id, kind, message, created_at_utc)
+                VALUES ($id, $serviceId, $kind, $message, $created);
+                """;
+            command.Parameters.AddWithValue("$id", serviceEvent.Id);
+            command.Parameters.AddWithValue("$serviceId", serviceEvent.ServiceId);
+            command.Parameters.AddWithValue("$kind", serviceEvent.Kind);
+            command.Parameters.AddWithValue("$message", serviceEvent.Message);
+            command.Parameters.AddWithValue("$created", Format(serviceEvent.CreatedAtUtc));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public IReadOnlyList<ManagedServiceEvent> GetManagedServiceEvents(string serviceId, int limit)
+    {
+        lock (_gate)
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT id, service_id, kind, message, created_at_utc
+                FROM managed_service_events
+                WHERE service_id = $serviceId
+                ORDER BY created_at_utc DESC, id DESC
+                LIMIT $limit;
+                """;
+            command.Parameters.AddWithValue("$serviceId", serviceId);
+            command.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 500));
+            using var reader = command.ExecuteReader();
+            var events = new List<ManagedServiceEvent>();
+            while (reader.Read())
+                events.Add(new ManagedServiceEvent(reader.GetString(0), reader.GetString(1), reader.GetString(2),
+                    reader.GetString(3), Parse(reader.GetString(4))));
+            return events;
+        }
+    }
+
     public IReadOnlyList<HeartbeatSample> GetHeartbeatHistory(string hostId, int limit)
     {
         lock (_gate)
@@ -389,6 +432,8 @@ public sealed class SqlitePanelStore : IPanelStore
             }
             else if (version == 2)
                 MigrateV2ToV3(connection);
+            if (version is >= 1 and <= 3)
+                MigrateV3ToV4(connection);
 
             PruneExpiredRecords(connection);
         }
@@ -451,11 +496,21 @@ public sealed class SqlitePanelStore : IPanelStore
                 process_started_utc TEXT NULL
             );
 
+            CREATE TABLE managed_service_events (
+                id TEXT PRIMARY KEY,
+                service_id TEXT NOT NULL COLLATE NOCASE,
+                kind TEXT NOT NULL,
+                message TEXT NOT NULL,
+                created_at_utc TEXT NOT NULL
+            );
+
             CREATE INDEX ix_heartbeat_history_host_recorded
                 ON heartbeat_history(host_id, recorded_at_utc DESC);
             CREATE INDEX ix_host_commands_pending
                 ON host_commands(host_id, delivered_at_utc, created_at_utc);
-            PRAGMA user_version = 3;
+            CREATE INDEX ix_managed_service_events_service_created
+                ON managed_service_events(service_id, created_at_utc DESC);
+            PRAGMA user_version = 4;
             """;
         command.ExecuteNonQuery();
         transaction.Commit();
@@ -505,6 +560,27 @@ public sealed class SqlitePanelStore : IPanelStore
         transaction.Commit();
     }
 
+    private static void MigrateV3ToV4(SqliteConnection connection)
+    {
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            CREATE TABLE managed_service_events (
+                id TEXT PRIMARY KEY,
+                service_id TEXT NOT NULL COLLATE NOCASE,
+                kind TEXT NOT NULL,
+                message TEXT NOT NULL,
+                created_at_utc TEXT NOT NULL
+            );
+            CREATE INDEX ix_managed_service_events_service_created
+                ON managed_service_events(service_id, created_at_utc DESC);
+            PRAGMA user_version = 4;
+            """;
+        command.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
     private void PruneExpiredRecords(SqliteConnection connection)
     {
         var cutoff = Format(_timeProvider.GetUtcNow().AddDays(-RetentionDays));
@@ -515,6 +591,7 @@ public sealed class SqlitePanelStore : IPanelStore
             DELETE FROM heartbeat_history WHERE recorded_at_utc < $cutoff;
             DELETE FROM host_commands
             WHERE acknowledged_at_utc IS NOT NULL AND acknowledged_at_utc < $cutoff;
+            DELETE FROM managed_service_events WHERE created_at_utc < $cutoff;
             """;
         command.Parameters.AddWithValue("$cutoff", cutoff);
         command.ExecuteNonQuery();

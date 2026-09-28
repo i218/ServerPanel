@@ -171,7 +171,8 @@
                 </Grid>
             </Border>
             <Border Classes="card" IsVisible="{Binding HasSelectedManagedService}">
-                <Grid RowDefinitions="Auto,Auto,Auto,Auto,*">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
                     <StackPanel Spacing="5">
                         <TextBlock Text="LOCAL SERVICE" Classes="label"/>
                         <TextBlock Text="{Binding SelectedManagedService.Name}" FontSize="21" FontWeight="SemiBold"/>
@@ -198,13 +199,29 @@
                             <Button Grid.Column="1" Classes="action" Command="{Binding RestartManagedServiceCommand}" Content="Restart"/>
                             <Button Grid.Column="2" Classes="action" Command="{Binding StopManagedServiceCommand}" Content="Stop"/>
                         </Grid>
+                        <Button Classes="action" Command="{Binding OpenManagedServiceLogsCommand}" Content="Open logs folder" HorizontalAlignment="Left"/>
                         <Button Classes="action" Command="{Binding RemoveManagedServiceCommand}" Content="Remove profile" HorizontalAlignment="Left"/>
                         <TextBlock Text="{Binding LastAction}" Foreground="#71839C" FontSize="11" TextWrapping="Wrap"/>
                     </StackPanel>
-                    <Border Grid.Row="4" VerticalAlignment="Bottom" Background="#161D2C" CornerRadius="8" Padding="12" Margin="0,16,0,0">
+                    <StackPanel Grid.Row="4" Margin="0,18,0,0" Spacing="8">
+                        <TextBlock Text="RECENT EVENTS" Classes="label"/>
+                        <ItemsControl ItemsSource="{Binding ManagedServiceEvents}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ManagedServiceEventItemViewModel">
+                                    <Grid ColumnDefinitions="78,70,*" Margin="0,3" ColumnSpacing="7">
+                                        <TextBlock Text="{Binding CreatedAt}" FontSize="10" Foreground="#71839C"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Kind}" FontSize="10" Foreground="{Binding KindColor}"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding Message}" FontSize="10" TextWrapping="Wrap"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                    <Border Grid.Row="5" VerticalAlignment="Bottom" Background="#161D2C" CornerRadius="8" Padding="12" Margin="0,16,0,0">
                         <TextBlock Text="ServerPanel starts only the selected executable and can stop only processes launched by this panel." Foreground="#7F91AA" FontSize="11" TextWrapping="Wrap"/>
                     </Border>
                 </Grid>
+                </ScrollViewer>
             </Border>
             </Grid>
         </Grid>

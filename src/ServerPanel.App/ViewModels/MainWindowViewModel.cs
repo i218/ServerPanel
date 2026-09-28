@@ -32,6 +32,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     public ObservableCollection<HostItemViewModel> Hosts { get; } = [];
     public ObservableCollection<ManagedServiceItemViewModel> ManagedServices { get; } = [];
+    public ObservableCollection<ManagedServiceEventItemViewModel> ManagedServiceEvents { get; } = [];
     public ObservableCollection<MetricBarViewModel> CpuHistory { get; } = [];
     [ObservableProperty] private string _historySummary = "No stored history";
     public string ApiAddress { get; }
@@ -125,9 +126,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         HasSelectedManagedService = value is not null;
         ManagedServiceStatus = value is null
             ? "Select a local service"
-            : value.IsRunning ? $"Running · PID {value.ProcessId}" : value.LastExit ?? "Stopped";
+            : value.IsRunning ? $"Running · PID {value.ProcessId} · {value.Uptime}" : value.LastExit ?? "Stopped";
         ManagedServiceArguments = value?.Arguments ?? string.Empty;
         ManagedServiceWorkingDirectory = value?.WorkingDirectory ?? string.Empty;
+        RefreshManagedServiceEvents(value?.Id);
         if (value is not null && SelectedHost is not null)
             SelectedHost = null;
     }
@@ -235,6 +237,26 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         catch (Exception exception) { LastAction = exception.Message; }
     }
 
+    [RelayCommand]
+    private void OpenManagedServiceLogs()
+    {
+        if (SelectedManagedService is null) { LastAction = "Select a local service first"; return; }
+        try
+        {
+            _managedServices.OpenLogDirectory(SelectedManagedService.Id);
+            LastAction = $"Opened logs for {SelectedManagedService.Name}";
+        }
+        catch (Exception exception) { LastAction = exception.Message; }
+    }
+
+    private void RefreshManagedServiceEvents(string? serviceId)
+    {
+        ManagedServiceEvents.Clear();
+        if (serviceId is null) return;
+        foreach (var serviceEvent in _managedServices.GetEvents(serviceId, 20))
+            ManagedServiceEvents.Add(new ManagedServiceEventItemViewModel(serviceEvent));
+    }
+
     private async Task RunManagedServiceAction(Action action, string verb)
     {
         var serviceName = SelectedManagedService?.Name ?? "service";
@@ -251,6 +273,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
 public sealed record MetricBarViewModel(double Height, double CpuPercent);
 
+public sealed class ManagedServiceEventItemViewModel(ManagedServiceEvent serviceEvent)
+{
+    public string Kind { get; } = serviceEvent.Kind.ToUpperInvariant();
+    public string Message { get; } = serviceEvent.Message;
+    public string CreatedAt { get; } = serviceEvent.CreatedAtUtc.ToLocalTime().ToString("dd.MM HH:mm:ss");
+    public string KindColor { get; } = serviceEvent.Kind == "Error" ? "#FF6B7A" : "#9C91FF";
+}
+
 public sealed class ManagedServiceItemViewModel
 {
     public ManagedServiceItemViewModel(ManagedServiceSnapshot snapshot)
@@ -265,6 +295,9 @@ public sealed class ManagedServiceItemViewModel
         Status = snapshot.Status;
         StatusColor = IsRunning ? "#56D69A" : "#71839C";
         LastExit = snapshot.LastExit;
+        Uptime = snapshot.IsRunning && snapshot.Profile.ProcessStartedUtc is { } started
+            ? FormatManagedUptime(DateTimeOffset.UtcNow - started)
+            : "—";
     }
 
     public string Id { get; }
@@ -277,6 +310,11 @@ public sealed class ManagedServiceItemViewModel
     public string Status { get; }
     public string StatusColor { get; }
     public string? LastExit { get; }
+    public string Uptime { get; }
+
+    private static string FormatManagedUptime(TimeSpan uptime) => uptime.TotalDays >= 1
+        ? $"{(int)uptime.TotalDays}d {uptime.Hours}h"
+        : uptime.TotalHours >= 1 ? $"{uptime.Hours}h {uptime.Minutes}m" : $"{Math.Max(0, uptime.Minutes)}m {uptime.Seconds}s";
 }
 
 public sealed class HostItemViewModel

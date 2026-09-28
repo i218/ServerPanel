@@ -18,6 +18,8 @@ public sealed record ManagedServiceProfile(string Id, string Name, string Execut
     int? ProcessId = null, DateTimeOffset? ProcessStartedUtc = null);
 public sealed record ManagedServiceSnapshot(ManagedServiceProfile Profile, bool IsRunning, int? ProcessId,
     string Status, string? LastExit);
+public sealed record ManagedServiceEvent(string Id, string ServiceId, string Kind, string Message,
+    DateTimeOffset CreatedAtUtc);
 public sealed record PanelSummary(int TotalHosts, int OnlineHosts, double RequestsPerMinute, double AverageCpuPercent);
 
 public sealed record HeartbeatSample(
