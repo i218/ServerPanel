@@ -29,6 +29,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private string _managedServiceStatus = "Select a local service";
     [ObservableProperty] private string _managedServiceArguments = string.Empty;
     [ObservableProperty] private string _managedServiceWorkingDirectory = string.Empty;
+    [ObservableProperty] private string _managedServiceCategory = "Other";
+    [ObservableProperty] private bool _managedServiceAutoRestart;
+    [ObservableProperty] private int _managedServiceMaxRestartAttempts = 3;
+    [ObservableProperty] private string _managedServiceHealthCheckUrl = string.Empty;
 
     public ObservableCollection<HostItemViewModel> Hosts { get; } = [];
     public ObservableCollection<ManagedServiceItemViewModel> ManagedServices { get; } = [];
@@ -95,7 +99,12 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         var selectedId = SelectedHost?.Id;
         Hosts.Clear();
-        foreach (var snapshot in _registry.GetHosts()) Hosts.Add(new HostItemViewModel(snapshot));
+        string? previousCategory = null;
+        foreach (var snapshot in _registry.GetHosts())
+        {
+            Hosts.Add(new HostItemViewModel(snapshot, !string.Equals(previousCategory, snapshot.Category, StringComparison.OrdinalIgnoreCase)));
+            previousCategory = snapshot.Category;
+        }
         if (SelectedManagedService is null)
             SelectedHost = Hosts.FirstOrDefault(x => x.Id == selectedId) ?? Hosts.FirstOrDefault();
         var summary = _registry.GetSummary();
@@ -112,8 +121,13 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         var selectedId = SelectedManagedService?.Id;
         ManagedServices.Clear();
+        string? previousCategory = null;
         foreach (var service in _managedServices.GetServices())
-            ManagedServices.Add(new ManagedServiceItemViewModel(service));
+        {
+            ManagedServices.Add(new ManagedServiceItemViewModel(service,
+                !string.Equals(previousCategory, service.Profile.Category, StringComparison.OrdinalIgnoreCase)));
+            previousCategory = service.Profile.Category;
+        }
         if (selectedId is not null)
             SelectedManagedService = ManagedServices.FirstOrDefault(service => service.Id == selectedId);
     }
@@ -126,9 +140,13 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         HasSelectedManagedService = value is not null;
         ManagedServiceStatus = value is null
             ? "Select a local service"
-            : value.IsRunning ? $"Running · PID {value.ProcessId} · {value.Uptime}" : value.LastExit ?? "Stopped";
+            : value.IsRunning ? $"{value.Status} · PID {value.ProcessId} · {value.Uptime}" : value.LastExit ?? "Stopped";
         ManagedServiceArguments = value?.Arguments ?? string.Empty;
         ManagedServiceWorkingDirectory = value?.WorkingDirectory ?? string.Empty;
+        ManagedServiceCategory = value?.Category ?? "Other";
+        ManagedServiceAutoRestart = value?.AutoRestart ?? false;
+        ManagedServiceMaxRestartAttempts = value?.MaxRestartAttempts ?? 3;
+        ManagedServiceHealthCheckUrl = value?.HealthCheckUrl ?? string.Empty;
         RefreshManagedServiceEvents(value?.Id);
         if (value is not null && SelectedHost is not null)
             SelectedHost = null;
@@ -229,7 +247,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         try
         {
             var selectedId = SelectedManagedService.Id;
-            _managedServices.UpdateLaunchSettings(selectedId, ManagedServiceArguments, ManagedServiceWorkingDirectory);
+            _managedServices.UpdateLaunchSettings(selectedId, ManagedServiceArguments, ManagedServiceWorkingDirectory,
+                ManagedServiceCategory, ManagedServiceAutoRestart, ManagedServiceMaxRestartAttempts,
+                ManagedServiceHealthCheckUrl);
             RefreshManagedServices();
             SelectedManagedService = ManagedServices.FirstOrDefault(service => service.Id == selectedId);
             LastAction = $"Saved launch settings for {SelectedManagedService?.Name}";
@@ -283,7 +303,7 @@ public sealed class ManagedServiceEventItemViewModel(ManagedServiceEvent service
 
 public sealed class ManagedServiceItemViewModel
 {
-    public ManagedServiceItemViewModel(ManagedServiceSnapshot snapshot)
+    public ManagedServiceItemViewModel(ManagedServiceSnapshot snapshot, bool startsCategory = false)
     {
         Id = snapshot.Profile.Id;
         Name = snapshot.Profile.Name;
@@ -293,8 +313,15 @@ public sealed class ManagedServiceItemViewModel
         IsRunning = snapshot.IsRunning;
         ProcessId = snapshot.ProcessId;
         Status = snapshot.Status;
-        StatusColor = IsRunning ? "#56D69A" : "#71839C";
+        StatusColor = snapshot.Status.StartsWith("Unhealthy", StringComparison.OrdinalIgnoreCase)
+            ? "#FF6B7A"
+            : IsRunning ? "#56D69A" : "#71839C";
         LastExit = snapshot.LastExit;
+        Category = snapshot.Profile.Category;
+        StartsCategory = startsCategory;
+        AutoRestart = snapshot.Profile.AutoRestart;
+        MaxRestartAttempts = snapshot.Profile.MaxRestartAttempts;
+        HealthCheckUrl = snapshot.Profile.HealthCheckUrl;
         Uptime = snapshot.IsRunning && snapshot.Profile.ProcessStartedUtc is { } started
             ? FormatManagedUptime(DateTimeOffset.UtcNow - started)
             : "—";
@@ -310,6 +337,11 @@ public sealed class ManagedServiceItemViewModel
     public string Status { get; }
     public string StatusColor { get; }
     public string? LastExit { get; }
+    public string Category { get; }
+    public bool StartsCategory { get; }
+    public bool AutoRestart { get; }
+    public int MaxRestartAttempts { get; }
+    public string HealthCheckUrl { get; }
     public string Uptime { get; }
 
     private static string FormatManagedUptime(TimeSpan uptime) => uptime.TotalDays >= 1
@@ -319,7 +351,7 @@ public sealed class ManagedServiceItemViewModel
 
 public sealed class HostItemViewModel
 {
-    public HostItemViewModel(HostSnapshot snapshot)
+    public HostItemViewModel(HostSnapshot snapshot, bool startsCategory = false)
     {
         Id = snapshot.Id; Name = snapshot.Name; Environment = snapshot.Environment; Address = snapshot.Address;
         CpuPercent = snapshot.CpuPercent; Memory = $"{snapshot.MemoryMb:N0} MB";
@@ -329,6 +361,8 @@ public sealed class HostItemViewModel
         Status = age <= TimeSpan.FromSeconds(15) ? "ONLINE" : age <= TimeSpan.FromSeconds(45) ? "STALE" : "OFFLINE";
         StatusColor = Status switch { "ONLINE" => "#56D69A", "STALE" => "#F6C85F", _ => "#FF6B7A" };
         LastSeen = age.TotalSeconds < 2 ? "just now" : $"{Math.Floor(age.TotalSeconds)}s ago";
+        Category = snapshot.Category;
+        StartsCategory = startsCategory;
     }
 
     public string Id { get; }
@@ -345,6 +379,8 @@ public sealed class HostItemViewModel
     public string Status { get; }
     public string StatusColor { get; }
     public string LastSeen { get; }
+    public string Category { get; }
+    public bool StartsCategory { get; }
 
     private static string FormatUptime(long seconds)
     {

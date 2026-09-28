@@ -38,14 +38,16 @@ public sealed class HostRegistry
             Clamped(heartbeat.CpuPercent, 0, 100), Math.Max(0, heartbeat.MemoryMb),
             Math.Max(0, heartbeat.RequestsPerMinute), Clamped(heartbeat.ErrorRatePercent, 0, 100),
             Math.Max(0, heartbeat.UptimeSeconds), Normalized(heartbeat.Version, "unknown"),
-            Normalized(heartbeat.Health, "Healthy"), _timeProvider.GetUtcNow());
+            Normalized(heartbeat.Health, "Healthy"), _timeProvider.GetUtcNow(), NormalizedCategory(heartbeat.Category));
         _store?.SaveHeartbeat(snapshot);
         _hosts[id.Trim()] = snapshot;
         HeartbeatRecorded?.Invoke(this, new HostHeartbeatEventArgs(snapshot));
         return snapshot;
     }
 
-    public IReadOnlyList<HostSnapshot> GetHosts() => _hosts.Values.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    public IReadOnlyList<HostSnapshot> GetHosts() => _hosts.Values
+        .OrderBy(x => x.Category, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     public HostSnapshot? GetHost(string id) => _hosts.TryGetValue(id, out var host) ? host : null;
 
     public HostCommand EnqueueCommand(string hostId, string action)
@@ -138,5 +140,10 @@ public sealed class HostRegistry
     }
 
     private static string Normalized(string? value, string fallback) => string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
+    private static string NormalizedCategory(string? value)
+    {
+        var category = Normalized(value, "Other");
+        return category.Length <= 64 ? category : category[..64];
+    }
     private static double Clamped(double value, double min, double max) => Math.Clamp(double.IsFinite(value) ? value : 0, min, max);
 }

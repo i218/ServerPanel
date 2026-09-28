@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using System.Net;
 using ServerPanel.App.Models;
 
 namespace ServerPanel.App.Services;
@@ -21,7 +22,13 @@ public sealed class PanelApiServer : IAsyncDisposable
     {
         if (_application is not null) return;
         var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseKestrel(options => options.ListenLocalhost(_port));
+        builder.WebHost.UseKestrel(options =>
+        {
+            if (_port == 0)
+                options.Listen(IPAddress.Loopback, 0);
+            else
+                options.ListenLocalhost(_port);
+        });
         var app = builder.Build();
         app.MapGet("/health", () => Results.Ok(new
         {

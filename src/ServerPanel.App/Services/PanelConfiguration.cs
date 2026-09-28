@@ -14,7 +14,7 @@ public sealed record PanelConfiguration(string DatabasePath, int ApiPort, int Re
 
         return new PanelConfiguration(
             Path.GetFullPath(databasePath),
-            ReadBoundedInteger("SERVERPANEL_API_PORT", 5088, 1, 65535),
+            ReadBoundedInteger("SERVERPANEL_API_PORT", 5088, 0, 65535),
             ReadBoundedInteger("SERVERPANEL_RETENTION_DAYS", 30, 1, 3650));
     }
 

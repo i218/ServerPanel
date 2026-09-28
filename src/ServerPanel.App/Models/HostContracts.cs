@@ -2,11 +2,12 @@ namespace ServerPanel.App.Models;
 
 public sealed record HeartbeatRequest(string Name, string? Environment = null, string? Address = null,
     double CpuPercent = 0, double MemoryMb = 0, double RequestsPerMinute = 0,
-    double ErrorRatePercent = 0, long UptimeSeconds = 0, string? Version = null, string? Health = null);
+    double ErrorRatePercent = 0, long UptimeSeconds = 0, string? Version = null, string? Health = null,
+    string? Category = null);
 
 public sealed record HostSnapshot(string Id, string Name, string Environment, string Address,
     double CpuPercent, double MemoryMb, double RequestsPerMinute, double ErrorRatePercent,
-    long UptimeSeconds, string Version, string Health, DateTimeOffset LastSeenUtc);
+    long UptimeSeconds, string Version, string Health, DateTimeOffset LastSeenUtc, string Category = "Other");
 
 public sealed record CommandRequest(string Action);
 public sealed record HostCommand(string Id, string Action, DateTimeOffset CreatedAtUtc,
@@ -15,7 +16,8 @@ public sealed record HostCommand(string Id, string Action, DateTimeOffset Create
 public sealed record CommandAcknowledgement(string LeaseToken, bool Succeeded, string? Result = null);
 public sealed record ManagedServiceProfile(string Id, string Name, string ExecutablePath,
     string Arguments, string WorkingDirectory, DateTimeOffset CreatedAtUtc,
-    int? ProcessId = null, DateTimeOffset? ProcessStartedUtc = null);
+    int? ProcessId = null, DateTimeOffset? ProcessStartedUtc = null, string Category = "Other",
+    bool AutoRestart = false, int MaxRestartAttempts = 3, string HealthCheckUrl = "");
 public sealed record ManagedServiceSnapshot(ManagedServiceProfile Profile, bool IsRunning, int? ProcessId,
     string Status, string? LastExit);
 public sealed record ManagedServiceEvent(string Id, string ServiceId, string Kind, string Message,

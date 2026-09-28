@@ -6,6 +6,7 @@ namespace ServerPanel.App.Services;
 
 public sealed class ManagedServiceManager : IDisposable
 {
+    private static readonly HttpClient HealthClient = new() { Timeout = TimeSpan.FromSeconds(2) };
     private const long MaxLogBytes = 5 * 1024 * 1024;
     private const int LogArchiveCount = 3;
     private readonly IPanelStore? _store;
@@ -14,6 +15,11 @@ public sealed class ManagedServiceManager : IDisposable
     private readonly ConcurrentDictionary<string, string> _lastExit = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, object> _serviceGates = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, object> _logGates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, int> _restartAttempts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _intentionalStops = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, string> _healthStates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _healthProbeTimes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly CancellationTokenSource _shutdown = new();
 
     public event EventHandler? StateChanged;
 
@@ -27,7 +33,9 @@ public sealed class ManagedServiceManager : IDisposable
     {
         if (_store is null) return Array.Empty<ManagedServiceSnapshot>();
 
-        return _store.LoadManagedServices().Select(GetServiceSnapshot).ToArray();
+        return _store.LoadManagedServices().Select(GetServiceSnapshot)
+            .OrderBy(service => service.Profile.Category, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(service => service.Profile.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     public IReadOnlyList<ManagedServiceEvent> GetEvents(string serviceId, int limit = 30) =>
@@ -61,7 +69,11 @@ public sealed class ManagedServiceManager : IDisposable
             try
             {
                 if (!process.HasExited)
-                    return new ManagedServiceSnapshot(profile, true, process.Id, "Running", null);
+                {
+                    QueueHealthProbe(profile);
+                    return new ManagedServiceSnapshot(profile, true, process.Id,
+                        _healthStates.GetValueOrDefault(profile.Id, "Running"), null);
+                }
 
                 _processes.TryRemove(profile.Id, out _);
                 var result = $"Exited with code {process.ExitCode}";
@@ -95,7 +107,10 @@ public sealed class ManagedServiceManager : IDisposable
     public void Start(string id)
     {
         lock (GetServiceGate(id))
+        {
+            _restartAttempts.TryRemove(id, out _);
             StartCore(id);
+        }
     }
 
     private void StartCore(string id)
@@ -192,6 +207,8 @@ public sealed class ManagedServiceManager : IDisposable
     private void StopCore(string id)
     {
         if (!_processes.TryGetValue(id, out var process)) return;
+        _intentionalStops[id] = 0;
+        _restartAttempts.TryRemove(id, out _);
         try
         {
             if (!process.HasExited)
@@ -209,6 +226,7 @@ public sealed class ManagedServiceManager : IDisposable
         finally
         {
             if (_processes.TryRemove(id, out var removed)) removed.Dispose();
+            _intentionalStops.TryRemove(id, out _);
             NotifyChanged();
         }
     }
@@ -218,11 +236,13 @@ public sealed class ManagedServiceManager : IDisposable
         lock (GetServiceGate(id))
         {
             if (_processes.ContainsKey(id)) StopCore(id);
+            _restartAttempts.TryRemove(id, out _);
             StartCore(id);
         }
     }
 
-    public void UpdateLaunchSettings(string id, string arguments, string workingDirectory)
+    public void UpdateLaunchSettings(string id, string arguments, string workingDirectory, string category,
+        bool autoRestart, int maxRestartAttempts, string healthCheckUrl)
     {
         lock (GetServiceGate(id))
         {
@@ -238,6 +258,10 @@ public sealed class ManagedServiceManager : IDisposable
             {
                 Arguments = arguments.Trim(),
                 WorkingDirectory = normalizedWorkingDirectory,
+                Category = NormalizeCategory(category),
+                AutoRestart = autoRestart,
+                MaxRestartAttempts = Math.Clamp(maxRestartAttempts, 1, 20),
+                HealthCheckUrl = NormalizeHealthCheckUrl(healthCheckUrl),
             });
             RecordEvent(id, "Settings", "Launch settings updated");
             NotifyChanged();
@@ -266,9 +290,11 @@ public sealed class ManagedServiceManager : IDisposable
 
     public void Dispose()
     {
+        _shutdown.Cancel();
         foreach (var process in _processes.Values)
             process.Dispose();
         _processes.Clear();
+        _shutdown.Dispose();
     }
 
     private ManagedServiceProfile FindProfile(string id) =>
@@ -289,7 +315,65 @@ public sealed class ManagedServiceManager : IDisposable
             RecordEvent(id, "Exited", result);
             ClearPersistedProcess(id);
             NotifyChanged();
+            if (!_intentionalStops.TryRemove(id, out _))
+                ScheduleRestart(id);
         }
+    }
+
+    private void ScheduleRestart(string id)
+    {
+        ManagedServiceProfile profile;
+        try { profile = FindProfile(id); }
+        catch (KeyNotFoundException) { return; }
+        if (!profile.AutoRestart) return;
+
+        var attempt = _restartAttempts.AddOrUpdate(id, 1, static (_, current) => current + 1);
+        if (attempt > profile.MaxRestartAttempts)
+        {
+            RecordEvent(id, "Recovery", $"Automatic restart stopped after {profile.MaxRestartAttempts} attempts");
+            NotifyChanged();
+            return;
+        }
+
+        var delay = TimeSpan.FromSeconds(Math.Min(60, Math.Pow(2, attempt)));
+        RecordEvent(id, "Recovery", $"Automatic restart {attempt}/{profile.MaxRestartAttempts} in {delay.TotalSeconds:N0}s");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay, _shutdown.Token);
+                lock (GetServiceGate(id))
+                    StartCore(id);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception exception)
+            {
+                RecordEvent(id, "Error", $"Automatic restart failed: {exception.GetType().Name}");
+                ScheduleRestart(id);
+                NotifyChanged();
+            }
+        });
+    }
+
+    private void QueueHealthProbe(ManagedServiceProfile profile)
+    {
+        if (string.IsNullOrWhiteSpace(profile.HealthCheckUrl)) return;
+        var now = DateTimeOffset.UtcNow;
+        if (_healthProbeTimes.TryGetValue(profile.Id, out var last) && now - last < TimeSpan.FromSeconds(10)) return;
+        _healthProbeTimes[profile.Id] = now;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var response = await HealthClient.GetAsync(profile.HealthCheckUrl, _shutdown.Token);
+                _healthStates[profile.Id] = response.IsSuccessStatusCode
+                    ? "Healthy"
+                    : $"Unhealthy · HTTP {(int)response.StatusCode}";
+            }
+            catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { return; }
+            catch { _healthStates[profile.Id] = "Unhealthy · no response"; }
+            NotifyChanged();
+        });
     }
 
     private Process? TryAttach(ManagedServiceProfile profile)
@@ -346,6 +430,19 @@ public sealed class ManagedServiceManager : IDisposable
     }
 
     private object GetServiceGate(string id) => _serviceGates.GetOrAdd(id, static _ => new object());
+
+    private static string NormalizeCategory(string category) => string.IsNullOrWhiteSpace(category)
+        ? "Other"
+        : category.Trim().Length <= 64 ? category.Trim() : category.Trim()[..64];
+
+    private static string NormalizeHealthCheckUrl(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+        if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) ||
+            uri.Scheme is not ("http" or "https"))
+            throw new ArgumentException("Health check must be an absolute HTTP or HTTPS URL.", nameof(value));
+        return uri.AbsoluteUri;
+    }
 
     private void RecordEvent(string serviceId, string kind, string message)
     {

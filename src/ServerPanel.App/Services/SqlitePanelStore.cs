@@ -6,7 +6,7 @@ namespace ServerPanel.App.Services;
 
 public sealed class SqlitePanelStore : IPanelStore
 {
-    private const int SchemaVersion = 4;
+    private const int SchemaVersion = 5;
     private readonly object _gate = new();
     private readonly string _connectionString;
     private readonly TimeProvider _timeProvider;
@@ -49,7 +49,7 @@ public sealed class SqlitePanelStore : IPanelStore
             command.CommandText = """
                 SELECT id, name, environment, address, cpu_percent, memory_mb,
                        requests_per_minute, error_rate_percent, uptime_seconds,
-                       version, health, last_seen_utc
+                       version, health, last_seen_utc, category
                 FROM hosts
                 ORDER BY name COLLATE NOCASE;
                 """;
@@ -74,10 +74,10 @@ public sealed class SqlitePanelStore : IPanelStore
                     INSERT INTO hosts (
                         id, name, environment, address, cpu_percent, memory_mb,
                         requests_per_minute, error_rate_percent, uptime_seconds,
-                        version, health, last_seen_utc)
+                        version, health, last_seen_utc, category)
                     VALUES (
                         $id, $name, $environment, $address, $cpu, $memory,
-                        $requests, $errors, $uptime, $version, $health, $recorded)
+                        $requests, $errors, $uptime, $version, $health, $recorded, $category)
                     ON CONFLICT(id) DO UPDATE SET
                         name = excluded.name,
                         environment = excluded.environment,
@@ -89,7 +89,8 @@ public sealed class SqlitePanelStore : IPanelStore
                         uptime_seconds = excluded.uptime_seconds,
                         version = excluded.version,
                         health = excluded.health,
-                        last_seen_utc = excluded.last_seen_utc;
+                        last_seen_utc = excluded.last_seen_utc,
+                        category = excluded.category;
                     """;
                 AddSnapshotParameters(upsert, snapshot);
                 upsert.ExecuteNonQuery();
@@ -259,8 +260,8 @@ public sealed class SqlitePanelStore : IPanelStore
             using var command = connection.CreateCommand();
             command.CommandText = """
                 SELECT id, name, executable_path, arguments, working_directory, created_at_utc,
-                       process_id, process_started_utc
-                FROM managed_services ORDER BY name COLLATE NOCASE;
+                       process_id, process_started_utc, category, auto_restart, max_restart_attempts, health_check_url
+                FROM managed_services ORDER BY category COLLATE NOCASE, name COLLATE NOCASE;
                 """;
             using var reader = command.ExecuteReader();
             var services = new List<ManagedServiceProfile>();
@@ -268,7 +269,8 @@ public sealed class SqlitePanelStore : IPanelStore
                 services.Add(new ManagedServiceProfile(reader.GetString(0), reader.GetString(1), reader.GetString(2),
                     reader.GetString(3), reader.GetString(4), Parse(reader.GetString(5)),
                     reader.IsDBNull(6) ? null : reader.GetInt32(6),
-                    reader.IsDBNull(7) ? null : Parse(reader.GetString(7))));
+                    reader.IsDBNull(7) ? null : Parse(reader.GetString(7)), reader.GetString(8),
+                    reader.GetInt32(9) != 0, reader.GetInt32(10), reader.GetString(11)));
             return services;
         }
     }
@@ -281,11 +283,15 @@ public sealed class SqlitePanelStore : IPanelStore
             using var command = connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO managed_services (
-                    id, name, executable_path, arguments, working_directory, created_at_utc, process_id, process_started_utc)
-                VALUES ($id, $name, $executable, $arguments, $working, $created, $pid, $started)
+                    id, name, executable_path, arguments, working_directory, created_at_utc, process_id, process_started_utc,
+                    category, auto_restart, max_restart_attempts, health_check_url)
+                VALUES ($id, $name, $executable, $arguments, $working, $created, $pid, $started,
+                    $category, $autoRestart, $maxRestartAttempts, $healthCheckUrl)
                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, executable_path = excluded.executable_path,
                     arguments = excluded.arguments, working_directory = excluded.working_directory,
-                    process_id = excluded.process_id, process_started_utc = excluded.process_started_utc;
+                    process_id = excluded.process_id, process_started_utc = excluded.process_started_utc,
+                    category = excluded.category, auto_restart = excluded.auto_restart,
+                    max_restart_attempts = excluded.max_restart_attempts, health_check_url = excluded.health_check_url;
                 """;
             command.Parameters.AddWithValue("$id", service.Id);
             command.Parameters.AddWithValue("$name", service.Name);
@@ -295,6 +301,10 @@ public sealed class SqlitePanelStore : IPanelStore
             command.Parameters.AddWithValue("$created", Format(service.CreatedAtUtc));
             command.Parameters.AddWithValue("$pid", (object?)service.ProcessId ?? DBNull.Value);
             command.Parameters.AddWithValue("$started", service.ProcessStartedUtc is { } started ? Format(started) : DBNull.Value);
+            command.Parameters.AddWithValue("$category", service.Category);
+            command.Parameters.AddWithValue("$autoRestart", service.AutoRestart ? 1 : 0);
+            command.Parameters.AddWithValue("$maxRestartAttempts", Math.Clamp(service.MaxRestartAttempts, 1, 20));
+            command.Parameters.AddWithValue("$healthCheckUrl", service.HealthCheckUrl);
             command.ExecuteNonQuery();
         }
     }
@@ -434,6 +444,8 @@ public sealed class SqlitePanelStore : IPanelStore
                 MigrateV2ToV3(connection);
             if (version is >= 1 and <= 3)
                 MigrateV3ToV4(connection);
+            if (version is >= 1 and <= 4)
+                MigrateV4ToV5(connection);
 
             PruneExpiredRecords(connection);
         }
@@ -457,7 +469,8 @@ public sealed class SqlitePanelStore : IPanelStore
                 uptime_seconds INTEGER NOT NULL,
                 version TEXT NOT NULL,
                 health TEXT NOT NULL,
-                last_seen_utc TEXT NOT NULL
+                last_seen_utc TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'Other'
             );
 
             CREATE TABLE heartbeat_history (
@@ -493,7 +506,11 @@ public sealed class SqlitePanelStore : IPanelStore
                 working_directory TEXT NOT NULL,
                 created_at_utc TEXT NOT NULL,
                 process_id INTEGER NULL,
-                process_started_utc TEXT NULL
+                process_started_utc TEXT NULL,
+                category TEXT NOT NULL DEFAULT 'Other',
+                auto_restart INTEGER NOT NULL DEFAULT 0,
+                max_restart_attempts INTEGER NOT NULL DEFAULT 3,
+                health_check_url TEXT NOT NULL DEFAULT ''
             );
 
             CREATE TABLE managed_service_events (
@@ -510,7 +527,7 @@ public sealed class SqlitePanelStore : IPanelStore
                 ON host_commands(host_id, delivered_at_utc, created_at_utc);
             CREATE INDEX ix_managed_service_events_service_created
                 ON managed_service_events(service_id, created_at_utc DESC);
-            PRAGMA user_version = 4;
+            PRAGMA user_version = 5;
             """;
         command.ExecuteNonQuery();
         transaction.Commit();
@@ -581,6 +598,23 @@ public sealed class SqlitePanelStore : IPanelStore
         transaction.Commit();
     }
 
+    private static void MigrateV4ToV5(SqliteConnection connection)
+    {
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            ALTER TABLE hosts ADD COLUMN category TEXT NOT NULL DEFAULT 'Other';
+            ALTER TABLE managed_services ADD COLUMN category TEXT NOT NULL DEFAULT 'Other';
+            ALTER TABLE managed_services ADD COLUMN auto_restart INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE managed_services ADD COLUMN max_restart_attempts INTEGER NOT NULL DEFAULT 3;
+            ALTER TABLE managed_services ADD COLUMN health_check_url TEXT NOT NULL DEFAULT '';
+            PRAGMA user_version = 5;
+            """;
+        command.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
     private void PruneExpiredRecords(SqliteConnection connection)
     {
         var cutoff = Format(_timeProvider.GetUtcNow().AddDays(-RetentionDays));
@@ -611,7 +645,7 @@ public sealed class SqlitePanelStore : IPanelStore
     private static HostSnapshot ReadHost(SqliteDataReader reader) => new(
         reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
         reader.GetDouble(4), reader.GetDouble(5), reader.GetDouble(6), reader.GetDouble(7),
-        reader.GetInt64(8), reader.GetString(9), reader.GetString(10), Parse(reader.GetString(11)));
+        reader.GetInt64(8), reader.GetString(9), reader.GetString(10), Parse(reader.GetString(11)), reader.GetString(12));
 
     private static void AddSnapshotParameters(SqliteCommand command, HostSnapshot snapshot)
     {
@@ -620,6 +654,7 @@ public sealed class SqlitePanelStore : IPanelStore
         command.Parameters.AddWithValue("$address", snapshot.Address);
         command.Parameters.AddWithValue("$uptime", snapshot.UptimeSeconds);
         command.Parameters.AddWithValue("$version", snapshot.Version);
+        command.Parameters.AddWithValue("$category", snapshot.Category);
         AddMetricParameters(command, snapshot);
     }
 
