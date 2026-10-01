@@ -17,7 +17,8 @@ public sealed record CommandAcknowledgement(string LeaseToken, bool Succeeded, s
 public sealed record ManagedServiceProfile(string Id, string Name, string ExecutablePath,
     string Arguments, string WorkingDirectory, DateTimeOffset CreatedAtUtc,
     int? ProcessId = null, DateTimeOffset? ProcessStartedUtc = null, string Category = "Other",
-    bool AutoRestart = false, int MaxRestartAttempts = 3, string HealthCheckUrl = "");
+    bool AutoRestart = false, int MaxRestartAttempts = 3, string HealthCheckUrl = "",
+    bool ForceStop = false, int StopTimeoutSeconds = 3);
 public sealed record ManagedServiceSnapshot(ManagedServiceProfile Profile, bool IsRunning, int? ProcessId,
     string Status, string? LastExit);
 public sealed record ManagedServiceEvent(string Id, string ServiceId, string Kind, string Message,

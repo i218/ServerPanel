@@ -231,15 +231,21 @@ public sealed class ManagedServiceManager : IDisposable
     private void StopCore(string id)
     {
         if (!_processes.TryGetValue(id, out var process)) return;
+        var profile = FindProfile(id);
         _intentionalStops[id] = 0;
         _restartAttempts.TryRemove(id, out _);
         try
         {
             if (!process.HasExited)
             {
-                process.CloseMainWindow();
-                if (!process.WaitForExit(3000))
+                var graceful = !profile.ForceStop && process.CloseMainWindow();
+                if (!graceful || !process.WaitForExit(Math.Clamp(profile.StopTimeoutSeconds, 1, 120) * 1000))
+                {
+                    RecordEvent(id, "Stopping", graceful
+                        ? "Graceful stop timed out; terminating the process tree"
+                        : profile.ForceStop ? "Terminating the process tree" : "No main window; terminating the process tree");
                     process.Kill(entireProcessTree: true);
+                }
                 if (!process.WaitForExit(5000))
                     throw new TimeoutException("Managed process did not stop within 5 seconds.");
             }
@@ -247,10 +253,19 @@ public sealed class ManagedServiceManager : IDisposable
             RecordEvent(id, "Stopped", "Process stopped by ServerPanel");
             ClearPersistedProcess(id);
         }
+        catch (Exception exception)
+        {
+            RecordEvent(id, "StopFailed", $"Process stop failed: {exception.Message}");
+            throw;
+        }
         finally
         {
-            if (_processes.TryRemove(id, out var removed)) removed.Dispose();
-            _intentionalStops.TryRemove(id, out _);
+            // A failed stop must not lose ownership of a still-running process.
+            if (process.HasExited)
+            {
+                if (_processes.TryRemove(id, out var removed)) removed.Dispose();
+                _intentionalStops.TryRemove(id, out _);
+            }
             NotifyChanged();
         }
     }
@@ -267,7 +282,8 @@ public sealed class ManagedServiceManager : IDisposable
     }
 
     public void UpdateLaunchSettings(string id, string arguments, string workingDirectory, string category,
-        bool autoRestart, int maxRestartAttempts, string healthCheckUrl)
+        bool autoRestart, int maxRestartAttempts, string healthCheckUrl,
+        bool forceStop = false, int stopTimeoutSeconds = 3)
     {
         lock (GetServiceGate(id))
         {
@@ -287,6 +303,8 @@ public sealed class ManagedServiceManager : IDisposable
                 AutoRestart = autoRestart,
                 MaxRestartAttempts = Math.Clamp(maxRestartAttempts, 1, 20),
                 HealthCheckUrl = NormalizeHealthCheckUrl(healthCheckUrl),
+                ForceStop = forceStop,
+                StopTimeoutSeconds = Math.Clamp(stopTimeoutSeconds, 1, 120),
             });
             CancelRecovery(id);
             RecordEvent(id, "Settings", "Launch settings updated");

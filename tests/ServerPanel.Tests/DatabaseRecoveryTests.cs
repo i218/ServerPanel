@@ -65,6 +65,7 @@ public sealed class DatabaseRecoveryTests
     [InlineData(2)]
     [InlineData(3)]
     [InlineData(4)]
+    [InlineData(5)]
     public void OlderSchemasMigrateWithoutLosingHostsAndCommands(int version)
     {
         var directory = CreateDirectory();
@@ -81,14 +82,19 @@ public sealed class DatabaseRecoveryTests
             {
                 connection.Open();
                 using var command = connection.CreateCommand();
-                command.CommandText = """
+                command.CommandText = "ALTER TABLE managed_services DROP COLUMN force_stop; ALTER TABLE managed_services DROP COLUMN stop_timeout_seconds;";
+                command.ExecuteNonQuery();
+                if (version <= 4)
+                {
+                    command.CommandText = """
                     ALTER TABLE hosts DROP COLUMN category;
                     ALTER TABLE managed_services DROP COLUMN category;
                     ALTER TABLE managed_services DROP COLUMN auto_restart;
                     ALTER TABLE managed_services DROP COLUMN max_restart_attempts;
                     ALTER TABLE managed_services DROP COLUMN health_check_url;
                     """;
-                command.ExecuteNonQuery();
+                    command.ExecuteNonQuery();
+                }
                 if (version <= 3)
                 {
                     command.CommandText = "DROP TABLE managed_service_events;";
