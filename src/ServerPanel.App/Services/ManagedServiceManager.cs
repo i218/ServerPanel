@@ -20,8 +20,11 @@ public sealed class ManagedServiceManager : IDisposable
     private readonly ConcurrentDictionary<string, string> _healthStates = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _healthProbeTimes = new(StringComparer.OrdinalIgnoreCase);
     private readonly CancellationTokenSource _shutdown = new();
+    private readonly ConcurrentDictionary<string, int> _recoveryGenerations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<Process, byte> _handledExits = new();
 
     public event EventHandler? StateChanged;
+    public event EventHandler<string>? AttentionRequired;
 
     public ManagedServiceManager(IPanelStore? store)
     {
@@ -78,6 +81,7 @@ public sealed class ManagedServiceManager : IDisposable
                         _healthStates.GetValueOrDefault(profile.Id, "Running"), null);
                 }
 
+                OnProcessExited(profile.Id, process);
                 _processes.TryRemove(profile.Id, out _);
                 var result = $"Exited with code {process.ExitCode}";
                 _lastExit[profile.Id] = result;
@@ -111,6 +115,7 @@ public sealed class ManagedServiceManager : IDisposable
     {
         lock (GetServiceGate(id))
         {
+            CancelRecovery(id);
             _restartAttempts.TryRemove(id, out _);
             StartCore(id);
         }
@@ -204,7 +209,10 @@ public sealed class ManagedServiceManager : IDisposable
     public void Stop(string id)
     {
         lock (GetServiceGate(id))
+        {
+            CancelRecovery(id);
             StopCore(id);
+        }
     }
 
     private void StopCore(string id)
@@ -238,6 +246,7 @@ public sealed class ManagedServiceManager : IDisposable
     {
         lock (GetServiceGate(id))
         {
+            CancelRecovery(id);
             if (_processes.ContainsKey(id)) StopCore(id);
             _restartAttempts.TryRemove(id, out _);
             StartCore(id);
@@ -266,6 +275,7 @@ public sealed class ManagedServiceManager : IDisposable
                 MaxRestartAttempts = Math.Clamp(maxRestartAttempts, 1, 20),
                 HealthCheckUrl = NormalizeHealthCheckUrl(healthCheckUrl),
             });
+            CancelRecovery(id);
             RecordEvent(id, "Settings", "Launch settings updated");
             NotifyChanged();
         }
@@ -279,6 +289,7 @@ public sealed class ManagedServiceManager : IDisposable
 
     private void RemoveCore(string id)
     {
+        CancelRecovery(id);
         var profile = FindProfile(id);
         if (!_processes.ContainsKey(id) && profile.ProcessId is not null)
             TryAttach(profile);
@@ -309,7 +320,8 @@ public sealed class ManagedServiceManager : IDisposable
 
     private void OnProcessExited(string id, Process process)
     {
-        if (_processes.TryGetValue(id, out var current) && ReferenceEquals(current, process))
+        if (_processes.TryGetValue(id, out var current) && ReferenceEquals(current, process) &&
+            _handledExits.TryAdd(process, 0))
         {
             string result;
             try { result = $"Exited with code {process.ExitCode}"; }
@@ -319,7 +331,11 @@ public sealed class ManagedServiceManager : IDisposable
             ClearPersistedProcess(id);
             NotifyChanged();
             if (!_intentionalStops.TryRemove(id, out _))
+            {
+                var profile = _store?.LoadManagedServices().FirstOrDefault(item => item.Id == id);
+                AttentionRequired?.Invoke(this, $"{profile?.Name ?? id}: {result}");
                 ScheduleRestart(id);
+            }
         }
     }
 
@@ -339,6 +355,7 @@ public sealed class ManagedServiceManager : IDisposable
         }
 
         var delay = TimeSpan.FromSeconds(Math.Min(60, Math.Pow(2, attempt)));
+        var generation = _recoveryGenerations.GetOrAdd(id, 0);
         RecordEvent(id, "Recovery", $"Automatic restart {attempt}/{profile.MaxRestartAttempts} in {delay.TotalSeconds:N0}s");
         _ = Task.Run(async () =>
         {
@@ -346,7 +363,10 @@ public sealed class ManagedServiceManager : IDisposable
             {
                 await Task.Delay(delay, _shutdown.Token);
                 lock (GetServiceGate(id))
+                {
+                    if (_recoveryGenerations.GetOrAdd(id, 0) != generation || !FindProfile(id).AutoRestart) return;
                     StartCore(id);
+                }
             }
             catch (OperationCanceledException) { }
             catch (Exception exception)
@@ -375,6 +395,16 @@ public sealed class ManagedServiceManager : IDisposable
             }
             catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { return; }
             catch { _healthStates[profile.Id] = "Unhealthy · no response"; }
+            var status = _healthStates.GetValueOrDefault(profile.Id, "Running");
+            if (status.StartsWith("Unhealthy", StringComparison.OrdinalIgnoreCase))
+            {
+                if (_lastNotifiedHealth.TryAdd(profile.Id, 0))
+                {
+                    RecordEvent(profile.Id, "Health", status);
+                    AttentionRequired?.Invoke(this, $"{profile.Name}: {status}");
+                }
+            }
+            else _lastNotifiedHealth.TryRemove(profile.Id, out _);
             NotifyChanged();
         });
     }
@@ -433,6 +463,9 @@ public sealed class ManagedServiceManager : IDisposable
     }
 
     private object GetServiceGate(string id) => _serviceGates.GetOrAdd(id, static _ => new object());
+    private readonly ConcurrentDictionary<string, byte> _lastNotifiedHealth = new(StringComparer.OrdinalIgnoreCase);
+
+    private void CancelRecovery(string id) => _recoveryGenerations.AddOrUpdate(id, 1, static (_, value) => value + 1);
 
     private static string NormalizeCategory(string category) => string.IsNullOrWhiteSpace(category)
         ? "Other"

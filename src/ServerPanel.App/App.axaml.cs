@@ -18,6 +18,11 @@ public partial class App : Application
     private MainWindow? _mainWindow;
     private MainWindowViewModel? _mainViewModel;
     private bool _isExiting;
+    private readonly WindowsTrayNotifier _notifier = new();
+    private readonly Avalonia.Threading.DispatcherTimer _notificationExpiry = new()
+    {
+        Interval = TimeSpan.FromSeconds(15),
+    };
 
     public App()
     {
@@ -53,8 +58,17 @@ public partial class App : Application
                 _mainWindow.Hide();
             };
             desktop.MainWindow = _mainWindow;
+            _notificationExpiry.Tick += (_, _) =>
+            {
+                _notificationExpiry.Stop();
+                _notifier.Dispose();
+            };
+            _managedServices.AttentionRequired += OnAttentionRequired;
             desktop.Exit += (_, _) =>
             {
+                _managedServices.AttentionRequired -= OnAttentionRequired;
+                _notificationExpiry.Stop();
+                _notifier.Dispose();
                 _mainViewModel.Dispose();
                 _managedServices.Dispose();
                 _apiServer.DisposeAsync().AsTask().GetAwaiter().GetResult();
@@ -96,6 +110,17 @@ public partial class App : Application
     }
 
     private void TrayIconClicked(object? sender, EventArgs eventArgs) => ShowMainWindow();
+
+    private void OnAttentionRequired(object? sender, string message) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (!_isExiting)
+            {
+                _notifier.Show(_mainWindow?.TryGetPlatformHandle()?.Handle ?? 0, message);
+                _notificationExpiry.Stop();
+                _notificationExpiry.Start();
+            }
+        });
 
     private void OpenMenuItemClicked(object? sender, EventArgs eventArgs) => ShowMainWindow();
 
