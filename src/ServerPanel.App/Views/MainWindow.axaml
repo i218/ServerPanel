@@ -142,7 +142,12 @@
                             </Grid>
                         </TabItem>
                         <TabItem Header="Events">
-                            <ListBox ItemsSource="{Binding AllManagedServiceEvents}" Background="Transparent">
+                            <Grid RowDefinitions="Auto,*">
+                                <StackPanel Spacing="5" Margin="4,0,4,8">
+                                    <ComboBox ItemsSource="{Binding EventPeriods}" SelectedItem="{Binding SelectedEventPeriod, Mode=TwoWay}" HorizontalAlignment="Stretch"/>
+                                    <TextBlock Text="Period applies to this feed and service details. Up to 100 recent events; search/category narrow this list." FontSize="10" Foreground="#71839C" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            <ListBox Grid.Row="1" ItemsSource="{Binding AllManagedServiceEvents}" Background="Transparent">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate x:DataType="vm:ManagedServiceEventItemViewModel">
                                         <Border Padding="12" Margin="0,3" CornerRadius="8" Background="#172131" BorderBrush="#23344B" BorderThickness="1">
@@ -161,6 +166,7 @@
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
+                            </Grid>
                         </TabItem>
                     </TabControl>
                 </Grid>
@@ -258,6 +264,7 @@
                     </StackPanel>
                     <StackPanel Grid.Row="4" Margin="0,18,0,0" Spacing="8">
                         <TextBlock Text="RECENT EVENTS" Classes="label"/>
+                        <TextBlock Text="{Binding SelectedEventPeriod, StringFormat='Period: {0} · up to 20 events'}" FontSize="10" Foreground="#71839C" TextWrapping="Wrap"/>
                         <ItemsControl ItemsSource="{Binding ManagedServiceEvents}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:ManagedServiceEventItemViewModel">

@@ -11,6 +11,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 {
     private readonly HostRegistry _registry;
     private readonly ManagedServiceManager _managedServices;
+    private readonly TimeProvider _timeProvider;
     private readonly DispatcherTimer? _statusTimer;
     private int _heartbeatRefreshPending;
 
@@ -39,6 +40,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private string _managedServiceSecretReferences = string.Empty;
     [ObservableProperty] private string _applicationSearch = string.Empty;
     [ObservableProperty] private string _selectedCategory = "All categories";
+    [ObservableProperty] private string _selectedEventPeriod = "All retained history";
+    public IReadOnlyList<string> EventPeriods { get; } = ["Last hour", "Last 24 hours", "Last 7 days", "All retained history"];
 
     public ObservableCollection<HostItemViewModel> Hosts { get; } = [];
     public ObservableCollection<ManagedServiceItemViewModel> ManagedServices { get; } = [];
@@ -53,10 +56,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public MainWindowViewModel() : this(new HostRegistry(), new ManagedServiceManager(null), "http://127.0.0.1:5088", false) { }
 
     public MainWindowViewModel(HostRegistry registry, ManagedServiceManager managedServices,
-        string apiAddress = "http://127.0.0.1:5088", bool startStatusTimer = true)
+        string apiAddress = "http://127.0.0.1:5088", bool startStatusTimer = true, TimeProvider? timeProvider = null)
     {
         _registry = registry;
         _managedServices = managedServices;
+        _timeProvider = timeProvider ?? TimeProvider.System;
         ApiAddress = apiAddress;
         RefreshFromRegistry();
         if (startStatusTimer)
@@ -305,11 +309,32 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         catch (Exception exception) { LastAction = exception.Message; }
     }
 
+    partial void OnSelectedEventPeriodChanged(string value)
+    {
+        RefreshManagedServiceEvents(SelectedManagedService?.Id);
+        RefreshAllManagedServiceEvents();
+    }
+
+    private (DateTimeOffset? From, DateTimeOffset? To) GetEventPeriod()
+    {
+        var duration = SelectedEventPeriod switch
+        {
+            "Last hour" => TimeSpan.FromHours(1),
+            "Last 24 hours" => TimeSpan.FromDays(1),
+            "Last 7 days" => TimeSpan.FromDays(7),
+            _ => (TimeSpan?)null,
+        };
+        if (duration is null) return (null, null);
+        var now = _timeProvider.GetUtcNow();
+        return (now - duration.Value, now.AddTicks(1));
+    }
+
     private void RefreshManagedServiceEvents(string? serviceId)
     {
         ManagedServiceEvents.Clear();
         if (serviceId is null) return;
-        foreach (var serviceEvent in _managedServices.GetEvents(serviceId, 20))
+        var period = GetEventPeriod();
+        foreach (var serviceEvent in _managedServices.GetEvents(serviceId, 20, period.From, period.To))
             ManagedServiceEvents.Add(new ManagedServiceEventItemViewModel(serviceEvent));
     }
 
@@ -318,7 +343,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         var services = _managedServices.GetServices().ToDictionary(service => service.Profile.Id,
             service => service.Profile, StringComparer.OrdinalIgnoreCase);
         AllManagedServiceEvents.Clear();
-        foreach (var serviceEvent in _managedServices.GetAllEvents(100))
+        var period = GetEventPeriod();
+        foreach (var serviceEvent in _managedServices.GetAllEvents(100, period.From, period.To))
         {
             services.TryGetValue(serviceEvent.ServiceId, out var profile);
             if (profile is not null && !MatchesFilter(profile)) continue;

@@ -44,11 +44,13 @@ public sealed class ManagedServiceManager : IDisposable
             .ThenBy(service => service.Profile.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    public IReadOnlyList<ManagedServiceEvent> GetEvents(string serviceId, int limit = 30) =>
-        _store?.GetManagedServiceEvents(serviceId, limit) ?? [];
+    public IReadOnlyList<ManagedServiceEvent> GetEvents(string serviceId, int limit = 30,
+        DateTimeOffset? fromUtc = null, DateTimeOffset? toUtc = null) =>
+        _store?.GetManagedServiceEvents(serviceId, limit, fromUtc, toUtc) ?? [];
 
-    public IReadOnlyList<ManagedServiceEvent> GetAllEvents(int limit = 100) =>
-        _store?.GetManagedServiceEvents(null, limit) ?? [];
+    public IReadOnlyList<ManagedServiceEvent> GetAllEvents(int limit = 100,
+        DateTimeOffset? fromUtc = null, DateTimeOffset? toUtc = null) =>
+        _store?.GetManagedServiceEvents(null, limit, fromUtc, toUtc) ?? [];
 
     public string CreateBackup()
     {

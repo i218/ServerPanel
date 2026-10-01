@@ -446,8 +446,11 @@ public sealed class SqlitePanelStore : IPanelStore
         }
     }
 
-    public IReadOnlyList<ManagedServiceEvent> GetManagedServiceEvents(string? serviceId, int limit)
+    public IReadOnlyList<ManagedServiceEvent> GetManagedServiceEvents(string? serviceId, int limit,
+        DateTimeOffset? fromUtc = null, DateTimeOffset? toUtc = null)
     {
+        if (fromUtc is { } from && toUtc is { } to && from >= to)
+            throw new ArgumentException("Event period start must precede its end.");
         lock (_gate)
         {
             using var connection = OpenConnection();
@@ -455,11 +458,15 @@ public sealed class SqlitePanelStore : IPanelStore
             command.CommandText = """
                 SELECT id, service_id, kind, message, created_at_utc
                 FROM managed_service_events
-                WHERE $serviceId IS NULL OR service_id = $serviceId
+                WHERE ($serviceId IS NULL OR service_id = $serviceId)
+                  AND ($from IS NULL OR created_at_utc >= $from)
+                  AND ($to IS NULL OR created_at_utc < $to)
                 ORDER BY created_at_utc DESC, id DESC
                 LIMIT $limit;
                 """;
             command.Parameters.AddWithValue("$serviceId", (object?)serviceId ?? DBNull.Value);
+            command.Parameters.AddWithValue("$from", fromUtc is { } start ? Format(start) : DBNull.Value);
+            command.Parameters.AddWithValue("$to", toUtc is { } end ? Format(end) : DBNull.Value);
             command.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 500));
             using var reader = command.ExecuteReader();
             var events = new List<ManagedServiceEvent>();
