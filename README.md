@@ -140,6 +140,8 @@ public sealed record HostCommand(string Id, string Action, DateTimeOffset Create
 
 ## Проверка
 
+Кнопка **Back up data** создаёт проверенную SQLite-копию при работающей панели. Доступны также `--backup` и `--restore`; восстановление выполняется в новый файл. [Инструкция резервирования и восстановления](docs/инструкции/резервирование-и-восстановление.md).
+
 ```powershell
 dotnet build ServerPanel.slnx -c Debug
 dotnet test ServerPanel.slnx -c Debug --no-build

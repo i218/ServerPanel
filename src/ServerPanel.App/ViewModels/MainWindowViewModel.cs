@@ -289,6 +289,13 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         catch (Exception exception) { LastAction = exception.Message; }
     }
 
+    [RelayCommand]
+    private async Task BackupDatabase()
+    {
+        try { LastAction = $"Backup saved: {await Task.Run(_managedServices.CreateBackup)}"; }
+        catch (Exception exception) { LastAction = exception.Message; }
+    }
+
     private void RefreshManagedServiceEvents(string? serviceId)
     {
         ManagedServiceEvents.Clear();

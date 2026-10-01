@@ -66,6 +66,8 @@
                         <TextBlock Text="{Binding ApiStatus}" FontSize="11" Foreground="{Binding ApiStatusColor}"/>
                         <TextBlock Text="{Binding StorageDescription}" FontSize="11" Foreground="#9C91FF" Margin="0,4,0,0"/>
                         <TextBlock Text="{Binding StorageStatus}" FontSize="11" Foreground="#63748D"/>
+                        <Button Content="Back up data" Command="{Binding BackupDatabaseCommand}" Margin="0,8,0,0"/>
+                        <TextBlock Text="{Binding LastAction}" FontSize="10" Foreground="#71839C" TextWrapping="Wrap"/>
                     </StackPanel>
                 </Border>
             </Grid>
