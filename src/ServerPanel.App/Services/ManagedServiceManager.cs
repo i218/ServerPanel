@@ -39,7 +39,10 @@ public sealed class ManagedServiceManager : IDisposable
     }
 
     public IReadOnlyList<ManagedServiceEvent> GetEvents(string serviceId, int limit = 30) =>
-        RequireStore().GetManagedServiceEvents(serviceId, limit);
+        _store?.GetManagedServiceEvents(serviceId, limit) ?? [];
+
+    public IReadOnlyList<ManagedServiceEvent> GetAllEvents(int limit = 100) =>
+        _store?.GetManagedServiceEvents(null, limit) ?? [];
 
     public string GetLogDirectory(string serviceId)
     {

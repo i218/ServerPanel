@@ -340,7 +340,7 @@ public sealed class SqlitePanelStore : IPanelStore
         }
     }
 
-    public IReadOnlyList<ManagedServiceEvent> GetManagedServiceEvents(string serviceId, int limit)
+    public IReadOnlyList<ManagedServiceEvent> GetManagedServiceEvents(string? serviceId, int limit)
     {
         lock (_gate)
         {
@@ -349,11 +349,11 @@ public sealed class SqlitePanelStore : IPanelStore
             command.CommandText = """
                 SELECT id, service_id, kind, message, created_at_utc
                 FROM managed_service_events
-                WHERE service_id = $serviceId
+                WHERE $serviceId IS NULL OR service_id = $serviceId
                 ORDER BY created_at_utc DESC, id DESC
                 LIMIT $limit;
                 """;
-            command.Parameters.AddWithValue("$serviceId", serviceId);
+            command.Parameters.AddWithValue("$serviceId", (object?)serviceId ?? DBNull.Value);
             command.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 500));
             using var reader = command.ExecuteReader();
             var events = new List<ManagedServiceEvent>();

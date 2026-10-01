@@ -17,7 +17,7 @@ public interface IPanelStore : IDisposable
     void SaveManagedService(ManagedServiceProfile service);
     void DeleteManagedService(string id);
     void AddManagedServiceEvent(ManagedServiceEvent serviceEvent);
-    IReadOnlyList<ManagedServiceEvent> GetManagedServiceEvents(string serviceId, int limit);
+    IReadOnlyList<ManagedServiceEvent> GetManagedServiceEvents(string? serviceId, int limit);
     IReadOnlyList<HeartbeatSample> GetHeartbeatHistory(string hostId, int limit);
     StorageInfo GetStorageInfo();
 }

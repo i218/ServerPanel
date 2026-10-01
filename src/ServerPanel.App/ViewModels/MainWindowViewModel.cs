@@ -33,10 +33,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private bool _managedServiceAutoRestart;
     [ObservableProperty] private int _managedServiceMaxRestartAttempts = 3;
     [ObservableProperty] private string _managedServiceHealthCheckUrl = string.Empty;
+    [ObservableProperty] private string _applicationSearch = string.Empty;
+    [ObservableProperty] private string _selectedCategory = "All categories";
 
     public ObservableCollection<HostItemViewModel> Hosts { get; } = [];
     public ObservableCollection<ManagedServiceItemViewModel> ManagedServices { get; } = [];
     public ObservableCollection<ManagedServiceEventItemViewModel> ManagedServiceEvents { get; } = [];
+    public ObservableCollection<ManagedServiceEventItemViewModel> AllManagedServiceEvents { get; } = [];
+    public ObservableCollection<string> Categories { get; } = ["All categories"];
     public ObservableCollection<MetricBarViewModel> CpuHistory { get; } = [];
     [ObservableProperty] private string _historySummary = "No stored history";
     public string ApiAddress { get; }
@@ -51,7 +55,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _managedServices = managedServices;
         ApiAddress = apiAddress;
         RefreshFromRegistry();
-        RefreshManagedServices();
         if (startStatusTimer)
         {
             _registry.HeartbeatRecorded += OnHeartbeatRecorded;
@@ -100,7 +103,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         var selectedId = SelectedHost?.Id;
         Hosts.Clear();
         string? previousCategory = null;
-        foreach (var snapshot in _registry.GetHosts())
+        foreach (var snapshot in _registry.GetHosts().Where(MatchesFilter))
         {
             Hosts.Add(new HostItemViewModel(snapshot, !string.Equals(previousCategory, snapshot.Category, StringComparison.OrdinalIgnoreCase)));
             previousCategory = snapshot.Category;
@@ -115,6 +118,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         var storage = _registry.GetStorageInfo();
         StorageStatus = $"{storage.StoredHeartbeatSamples:N0} samples · {storage.PendingCommands:N0} queued";
         RefreshManagedServices();
+        RefreshAllManagedServiceEvents();
+        RefreshCategories();
     }
 
     private void RefreshManagedServices()
@@ -122,7 +127,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         var selectedId = SelectedManagedService?.Id;
         ManagedServices.Clear();
         string? previousCategory = null;
-        foreach (var service in _managedServices.GetServices())
+        foreach (var service in _managedServices.GetServices().Where(service => MatchesFilter(service.Profile)))
         {
             ManagedServices.Add(new ManagedServiceItemViewModel(service,
                 !string.Equals(previousCategory, service.Profile.Category, StringComparison.OrdinalIgnoreCase)));
@@ -133,7 +138,22 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     }
 
     private void OnManagedServiceStateChanged(object? sender, EventArgs eventArgs) =>
-        Dispatcher.UIThread.Post(RefreshManagedServices);
+        Dispatcher.UIThread.Post(() =>
+        {
+            RefreshManagedServices();
+            RefreshAllManagedServiceEvents();
+            RefreshCategories();
+        });
+
+    partial void OnApplicationSearchChanged(string value)
+    {
+        RefreshFromRegistry();
+    }
+
+    partial void OnSelectedCategoryChanged(string value)
+    {
+        RefreshFromRegistry();
+    }
 
     partial void OnSelectedManagedServiceChanged(ManagedServiceItemViewModel? value)
     {
@@ -277,6 +297,48 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             ManagedServiceEvents.Add(new ManagedServiceEventItemViewModel(serviceEvent));
     }
 
+    private void RefreshAllManagedServiceEvents()
+    {
+        var services = _managedServices.GetServices().ToDictionary(service => service.Profile.Id,
+            service => service.Profile, StringComparer.OrdinalIgnoreCase);
+        AllManagedServiceEvents.Clear();
+        foreach (var serviceEvent in _managedServices.GetAllEvents(100))
+        {
+            services.TryGetValue(serviceEvent.ServiceId, out var profile);
+            if (profile is not null && !MatchesFilter(profile)) continue;
+            if (profile is null && (SelectedCategory != "All categories" ||
+                ApplicationSearch.Trim().Length > 0 &&
+                !serviceEvent.ServiceId.Contains(ApplicationSearch.Trim(), StringComparison.OrdinalIgnoreCase))) continue;
+            AllManagedServiceEvents.Add(new ManagedServiceEventItemViewModel(serviceEvent,
+                profile?.Name ?? "Removed service", profile?.Category ?? "Other"));
+        }
+    }
+
+    private void RefreshCategories()
+    {
+        var selected = SelectedCategory;
+        var categories = _registry.GetHosts().Select(host => host.Category)
+            .Concat(_managedServices.GetServices().Select(service => service.Profile.Category))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(category => category, StringComparer.OrdinalIgnoreCase).ToArray();
+        var desired = new[] { "All categories" }.Concat(categories).ToArray();
+        if (Categories.SequenceEqual(desired, StringComparer.OrdinalIgnoreCase)) return;
+        Categories.Clear();
+        foreach (var category in desired) Categories.Add(category);
+        SelectedCategory = desired.Contains(selected, StringComparer.OrdinalIgnoreCase) ? selected : "All categories";
+    }
+
+    private bool MatchesFilter(HostSnapshot host) => MatchesFilter(host.Name, host.Id, host.Category);
+    private bool MatchesFilter(ManagedServiceProfile service) => MatchesFilter(service.Name, service.Id, service.Category);
+    private bool MatchesFilter(string name, string id, string category)
+    {
+        if (!string.IsNullOrWhiteSpace(SelectedCategory) && SelectedCategory != "All categories" &&
+            !string.Equals(category, SelectedCategory, StringComparison.OrdinalIgnoreCase)) return false;
+        var search = ApplicationSearch.Trim();
+        return search.Length == 0 || name.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+            id.Contains(search, StringComparison.OrdinalIgnoreCase) || category.Contains(search, StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task RunManagedServiceAction(Action action, string verb)
     {
         var serviceName = SelectedManagedService?.Name ?? "service";
@@ -293,12 +355,15 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
 public sealed record MetricBarViewModel(double Height, double CpuPercent);
 
-public sealed class ManagedServiceEventItemViewModel(ManagedServiceEvent serviceEvent)
+public sealed class ManagedServiceEventItemViewModel(ManagedServiceEvent serviceEvent,
+    string serviceName = "", string category = "")
 {
     public string Kind { get; } = serviceEvent.Kind.ToUpperInvariant();
     public string Message { get; } = serviceEvent.Message;
     public string CreatedAt { get; } = serviceEvent.CreatedAtUtc.ToLocalTime().ToString("dd.MM HH:mm:ss");
     public string KindColor { get; } = serviceEvent.Kind == "Error" ? "#FF6B7A" : "#9C91FF";
+    public string ServiceName { get; } = serviceName;
+    public string Category { get; } = category;
 }
 
 public sealed class ManagedServiceItemViewModel
