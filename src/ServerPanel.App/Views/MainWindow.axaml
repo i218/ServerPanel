@@ -232,13 +232,18 @@
                             <TextBlock Text="Maximum restart attempts" FontSize="11" Foreground="#9BAAC0" VerticalAlignment="Center"/>
                             <NumericUpDown Grid.Column="1" Value="{Binding ManagedServiceMaxRestartAttempts, Mode=TwoWay}" Minimum="1" Maximum="20" Increment="1"/>
                         </Grid>
-                        <Button Classes="action" Command="{Binding SaveManagedServiceSettingsCommand}" Content="Save launch settings" HorizontalAlignment="Left"/>
                         <CheckBox IsChecked="{Binding ManagedServiceForceStop, Mode=TwoWay}" Content="Stop: terminate immediately (skip window close)"/>
                         <Grid ColumnDefinitions="*,90">
                             <TextBlock Text="Graceful stop timeout (seconds)" FontSize="11" Foreground="#9BAAC0" VerticalAlignment="Center"/>
                             <NumericUpDown Grid.Column="1" Value="{Binding ManagedServiceStopTimeoutSeconds, Mode=TwoWay}" Minimum="1" Maximum="120" Increment="1"/>
                         </Grid>
                         <TextBlock Text="Default: close the main window, then terminate after the timeout. Without a main window, terminate immediately." FontSize="11" Foreground="#71839C" TextWrapping="Wrap"/>
+                        <TextBlock Text="Environment (NAME=VALUE, one per line; no secrets here)" FontSize="11" Foreground="#9BAAC0" TextWrapping="Wrap"/>
+                        <TextBox Text="{Binding ManagedServiceEnvironment, Mode=TwoWay}" AcceptsReturn="True" MinHeight="65" MaxHeight="150" PlaceholderText="ASPNETCORE_URLS=http://127.0.0.1:5000"/>
+                        <TextBlock Text="Required secrets (TARGET=WINDOWS_VARIABLE; names only)" FontSize="11" Foreground="#9BAAC0" TextWrapping="Wrap"/>
+                        <TextBox Text="{Binding ManagedServiceSecretReferences, Mode=TwoWay}" AcceptsReturn="True" MinHeight="65" MaxHeight="150" PlaceholderText="BOT_TOKEN=GETSENDERID_TGBOT_TOKEN"/>
+                        <TextBlock Text="Secret values are resolved only when starting, never shown or stored by the panel. A service can still leak them into its own logs." FontSize="11" Foreground="#71839C" TextWrapping="Wrap"/>
+                        <Button Classes="action" Command="{Binding SaveManagedServiceSettingsCommand}" Content="Save launch settings" HorizontalAlignment="Left"/>
                     </StackPanel>
                     <StackPanel Grid.Row="3" Margin="0,18,0,0" Spacing="9">
                         <TextBlock Text="CONTROLS" Classes="label"/>

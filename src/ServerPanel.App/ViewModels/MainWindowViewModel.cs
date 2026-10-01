@@ -35,6 +35,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private string _managedServiceHealthCheckUrl = string.Empty;
     [ObservableProperty] private bool _managedServiceForceStop;
     [ObservableProperty] private int _managedServiceStopTimeoutSeconds = 3;
+    [ObservableProperty] private string _managedServiceEnvironment = string.Empty;
+    [ObservableProperty] private string _managedServiceSecretReferences = string.Empty;
     [ObservableProperty] private string _applicationSearch = string.Empty;
     [ObservableProperty] private string _selectedCategory = "All categories";
 
@@ -171,6 +173,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         ManagedServiceHealthCheckUrl = value?.HealthCheckUrl ?? string.Empty;
         ManagedServiceForceStop = value?.ForceStop ?? false;
         ManagedServiceStopTimeoutSeconds = value?.StopTimeoutSeconds ?? 3;
+        ManagedServiceEnvironment = ServiceEnvironment.Format(value?.EnvironmentVariables, false);
+        ManagedServiceSecretReferences = ServiceEnvironment.Format(value?.EnvironmentVariables, true);
         RefreshManagedServiceEvents(value?.Id);
         if (value is not null && SelectedHost is not null)
             SelectedHost = null;
@@ -273,7 +277,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             var selectedId = SelectedManagedService.Id;
             _managedServices.UpdateLaunchSettings(selectedId, ManagedServiceArguments, ManagedServiceWorkingDirectory,
                 ManagedServiceCategory, ManagedServiceAutoRestart, ManagedServiceMaxRestartAttempts,
-                ManagedServiceHealthCheckUrl, ManagedServiceForceStop, ManagedServiceStopTimeoutSeconds);
+                ManagedServiceHealthCheckUrl, ManagedServiceForceStop, ManagedServiceStopTimeoutSeconds,
+                ServiceEnvironment.Parse(ManagedServiceEnvironment, ManagedServiceSecretReferences));
             RefreshManagedServices();
             SelectedManagedService = ManagedServices.FirstOrDefault(service => service.Id == selectedId);
             LastAction = $"Saved launch settings for {SelectedManagedService?.Name}";
@@ -400,6 +405,7 @@ public sealed class ManagedServiceItemViewModel
         HealthCheckUrl = snapshot.Profile.HealthCheckUrl;
         ForceStop = snapshot.Profile.ForceStop;
         StopTimeoutSeconds = snapshot.Profile.StopTimeoutSeconds;
+        EnvironmentVariables = snapshot.Profile.EnvironmentVariables;
         Uptime = snapshot.IsRunning && snapshot.Profile.ProcessStartedUtc is { } started
             ? FormatManagedUptime(DateTimeOffset.UtcNow - started)
             : "—";
@@ -422,6 +428,7 @@ public sealed class ManagedServiceItemViewModel
     public string HealthCheckUrl { get; }
     public bool ForceStop { get; }
     public int StopTimeoutSeconds { get; }
+    public IReadOnlyList<ServiceEnvironmentVariable>? EnvironmentVariables { get; }
     public string Uptime { get; }
 
     private static string FormatManagedUptime(TimeSpan uptime) => uptime.TotalDays >= 1

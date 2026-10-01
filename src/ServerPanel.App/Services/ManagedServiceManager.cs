@@ -148,6 +148,13 @@ public sealed class ManagedServiceManager : IDisposable
         if (!Directory.Exists(profile.WorkingDirectory))
             throw new DirectoryNotFoundException($"Working directory was not found: {profile.WorkingDirectory}");
 
+        IReadOnlyDictionary<string, string> environment;
+        try { environment = ServiceEnvironment.Resolve(profile.EnvironmentVariables); }
+        catch (Exception exception)
+        {
+            RecordEvent(id, "Error", $"Environment configuration rejected: {exception.GetType().Name}");
+            throw;
+        }
         var process = new Process
         {
             StartInfo = new ProcessStartInfo
@@ -162,6 +169,8 @@ public sealed class ManagedServiceManager : IDisposable
             },
             EnableRaisingEvents = true,
         };
+        foreach (var variable in environment)
+            process.StartInfo.Environment[variable.Key] = variable.Value;
         process.Exited += (_, _) => QueueProcessExit(id, process);
         var logDirectory = GetLogDirectory(id);
         var standardOutputPath = Path.Combine(logDirectory, "stdout.log");
@@ -275,6 +284,8 @@ public sealed class ManagedServiceManager : IDisposable
         lock (GetServiceGate(id))
         {
             CancelRecovery(id);
+            // Do not stop a running service for a restart that cannot resolve its configuration.
+            ServiceEnvironment.Resolve(FindProfile(id).EnvironmentVariables);
             if (_processes.ContainsKey(id)) StopCore(id);
             _restartAttempts.TryRemove(id, out _);
             StartCore(id);
@@ -283,7 +294,8 @@ public sealed class ManagedServiceManager : IDisposable
 
     public void UpdateLaunchSettings(string id, string arguments, string workingDirectory, string category,
         bool autoRestart, int maxRestartAttempts, string healthCheckUrl,
-        bool forceStop = false, int stopTimeoutSeconds = 3)
+        bool forceStop = false, int stopTimeoutSeconds = 3,
+        IReadOnlyList<ServiceEnvironmentVariable>? environmentVariables = null)
     {
         lock (GetServiceGate(id))
         {
@@ -305,6 +317,7 @@ public sealed class ManagedServiceManager : IDisposable
                 HealthCheckUrl = NormalizeHealthCheckUrl(healthCheckUrl),
                 ForceStop = forceStop,
                 StopTimeoutSeconds = Math.Clamp(stopTimeoutSeconds, 1, 120),
+                EnvironmentVariables = ServiceEnvironment.Normalize(environmentVariables ?? profile.EnvironmentVariables),
             });
             CancelRecovery(id);
             RecordEvent(id, "Settings", "Launch settings updated");
