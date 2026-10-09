@@ -257,7 +257,22 @@ public sealed class ManagedServiceManager : IDisposable
         }
     }
 
-    private void StopCore(string id)
+    public bool ForceStop(ForceStopTarget target)
+    {
+        lock (GetServiceGate(target.ServiceId))
+        {
+            var profile = FindProfile(target.ServiceId);
+            if (!_processes.TryGetValue(target.ServiceId, out var process) || process.HasExited ||
+                process.Id != target.ProcessId || profile.ProcessStartedUtc != target.StartedUtc)
+                return false;
+            CancelRecovery(target.ServiceId);
+            RecordEvent(target.ServiceId, "ForceStop", "Explicit force stop after 5-second hold");
+            StopCore(target.ServiceId, forceStop: true);
+            return true;
+        }
+    }
+
+    private void StopCore(string id, bool forceStop = false)
     {
         if (!_processes.TryGetValue(id, out var process)) return;
         var profile = FindProfile(id);
@@ -267,12 +282,12 @@ public sealed class ManagedServiceManager : IDisposable
         {
             if (!process.HasExited)
             {
-                var graceful = !profile.ForceStop && process.CloseMainWindow();
+                var graceful = !forceStop && !profile.ForceStop && process.CloseMainWindow();
                 if (!graceful || !process.WaitForExit(Math.Clamp(profile.StopTimeoutSeconds, 1, 120) * 1000))
                 {
                     RecordEvent(id, "Stopping", graceful
                         ? "Graceful stop timed out; terminating the process tree"
-                        : profile.ForceStop ? "Terminating the process tree" : "No main window; terminating the process tree");
+                        : forceStop || profile.ForceStop ? "Terminating the process tree" : "No main window; terminating the process tree");
                     process.Kill(entireProcessTree: true);
                 }
                 if (!process.WaitForExit(5000))

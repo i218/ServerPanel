@@ -277,7 +277,7 @@
                         <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
                             <Button Classes="action" Command="{Binding StartManagedServiceCommand}" Content="Start"/>
                             <Button Grid.Column="1" Classes="action" Command="{Binding RestartManagedServiceCommand}" Content="Restart"/>
-                            <Button Grid.Column="2" Classes="action" Command="{Binding StopManagedServiceCommand}" Content="Stop"/>
+                            <Button x:Name="LocalStopButton" Grid.Column="2" Classes="action" Command="{Binding StopManagedServiceCommand}" Content="{Binding LocalStopCaption}" ToolTip.Tip="Stop normally, or hold Shift + left mouse button for 5 seconds to terminate the process tree"/>
                         </Grid>
                         <Button Classes="action" Command="{Binding OpenManagedServiceLogsCommand}" Content="Open logs folder" HorizontalAlignment="Left"/>
                         <Button Classes="action" Command="{Binding RemoveManagedServiceCommand}" Content="Remove profile" HorizontalAlignment="Left"/>

@@ -15,6 +15,18 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     private readonly WindowsLoginStartup? _loginStartup;
     private readonly DispatcherTimer? _statusTimer;
     private int _heartbeatRefreshPending;
+    [ObservableProperty] private string _localStopCaption = "Stop";
+
+    public ForceStopTarget? GetSelectedForceStopTarget() => IsServicesSection && SelectedManagedService is
+    { IsRunning: true, ProcessId: { } pid, ProcessStartedUtc: { } started } service
+        ? new ForceStopTarget(service.Id, pid, started)
+        : null;
+
+    public Task ForceStopManagedServiceAsync(ForceStopTarget target) => RunManagedServiceAction(() =>
+    {
+        if (!_managedServices.ForceStop(target))
+            throw new InvalidOperationException("Process identity changed; force stop cancelled.");
+    }, "Force-stopped");
     [ObservableProperty] private string _selectedSection = "Hosts";
     public bool IsHostsSection => SelectedSection == "Hosts";
     public bool IsServicesSection => SelectedSection == "Services";
@@ -471,6 +483,7 @@ public sealed class ManagedServiceItemViewModel
         WorkingDirectory = snapshot.Profile.WorkingDirectory;
         IsRunning = snapshot.IsRunning;
         ProcessId = snapshot.ProcessId;
+        ProcessStartedUtc = snapshot.Profile.ProcessStartedUtc;
         Status = snapshot.Status;
         StatusColor = snapshot.Status.StartsWith("Unhealthy", StringComparison.OrdinalIgnoreCase)
             ? "#FF6B7A"
@@ -497,6 +510,7 @@ public sealed class ManagedServiceItemViewModel
     public string WorkingDirectory { get; }
     public bool IsRunning { get; }
     public int? ProcessId { get; }
+    public DateTimeOffset? ProcessStartedUtc { get; }
     public string Status { get; }
     public string StatusColor { get; }
     public string? LastExit { get; }
