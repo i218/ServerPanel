@@ -34,6 +34,18 @@
             <Setter Property="Padding" Value="16,9"/>
             <Setter Property="Background" Value="#1B2738"/>
         </Style>
+        <Style Selector="Button.navigation">
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="Padding" Value="13,11"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#8090A8"/>
+        </Style>
+        <Style Selector="Button.navigation.selected">
+            <Setter Property="Background" Value="#1A2535"/>
+            <Setter Property="Foreground" Value="#E7EDFF"/>
+        </Style>
         <Style Selector="ListBoxItem">
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Padding" Value="0"/>
@@ -52,12 +64,10 @@
                     <TextBlock Text="ServerPanel" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 </StackPanel>
                 <StackPanel Grid.Row="1" Margin="14,22" Spacing="8">
-                    <Border Background="#1A2535" CornerRadius="8" Padding="13,11">
-                        <TextBlock Text="●  Overview" Foreground="#E7EDFF"/>
-                    </Border>
-                    <Border Padding="13,11"><TextBlock Text="◇  Applications" Foreground="#8090A8"/></Border>
-                    <Border Padding="13,11"><TextBlock Text="⌁  Events" Foreground="#8090A8"/></Border>
-                    <Border Padding="13,11"><TextBlock Text="⚙  Settings" Foreground="#8090A8"/></Border>
+                    <Button Classes="navigation" Classes.selected="{Binding IsHostsSection}" Content="●  Overview" Command="{Binding NavigateCommand}" CommandParameter="Hosts"/>
+                    <Button Classes="navigation" Classes.selected="{Binding IsServicesSection}" Content="◇  Services" Command="{Binding NavigateCommand}" CommandParameter="Services"/>
+                    <Button Classes="navigation" Classes.selected="{Binding IsEventsSection}" Content="⌁  Events" Command="{Binding NavigateCommand}" CommandParameter="Events"/>
+                    <Button Classes="navigation" Classes.selected="{Binding IsSettingsSection}" Content="⚙  Settings" Command="{Binding NavigateCommand}" CommandParameter="Settings"/>
                 </StackPanel>
                 <Border Grid.Row="2" Margin="14" Padding="12" CornerRadius="9" Background="#121D2B">
                     <StackPanel Spacing="5">
@@ -66,11 +76,6 @@
                         <TextBlock Text="{Binding ApiStatus}" FontSize="11" Foreground="{Binding ApiStatusColor}"/>
                         <TextBlock Text="{Binding StorageDescription}" FontSize="11" Foreground="#9C91FF" Margin="0,4,0,0"/>
                         <TextBlock Text="{Binding StorageStatus}" FontSize="11" Foreground="#63748D"/>
-                        <Button Content="Back up data" Command="{Binding BackupDatabaseCommand}" Margin="0,8,0,0"/>
-                        <StackPanel IsVisible="{Binding CanConfigureLoginStartup}">
-                            <CheckBox IsChecked="{Binding PanelStartAtLogin, Mode=TwoWay}" Content="Start panel at Windows login" FontSize="11"/>
-                            <Button Content="Apply Windows startup" Command="{Binding ApplyPanelLoginStartupCommand}"/>
-                        </StackPanel>
                         <TextBlock Text="{Binding LastAction}" FontSize="10" Foreground="#71839C" TextWrapping="Wrap"/>
                     </StackPanel>
                 </Border>
@@ -94,18 +99,18 @@
         </Grid>
 
         <Grid Grid.Column="1" Grid.Row="2" Margin="28,0,28,26" ColumnDefinitions="1.25*,0.9*" ColumnSpacing="16">
-            <Border Classes="card" Padding="12">
+            <Border Classes="card" Padding="12" Grid.ColumnSpan="{Binding ContentColumnSpan}">
                 <Grid RowDefinitions="Auto,Auto,*">
                     <Grid Margin="8,4,8,14" ColumnDefinitions="*,Auto">
-                        <StackPanel><TextBlock Text="Applications" FontSize="16" FontWeight="SemiBold"/><TextBlock Text="Select a host to inspect and control it" Classes="label"/></StackPanel>
+                        <StackPanel><TextBlock Text="{Binding SectionTitle}" FontSize="16" FontWeight="SemiBold"/></StackPanel>
                         <Border Grid.Column="1" CornerRadius="12" Padding="9,4" Background="#172536" VerticalAlignment="Center"><TextBlock Text="LIVE" Foreground="#56D69A" FontSize="11" FontWeight="SemiBold"/></Border>
                     </Grid>
-                    <Grid Grid.Row="1" ColumnDefinitions="*,180" ColumnSpacing="8" Margin="4,0,4,10">
+                    <Grid Grid.Row="1" ColumnDefinitions="*,180" ColumnSpacing="8" Margin="4,0,4,10" IsVisible="{Binding !IsSettingsSection}">
                         <TextBox Text="{Binding ApplicationSearch, Mode=TwoWay}" PlaceholderText="Search name, ID, category…"/>
                         <ComboBox Grid.Column="1" ItemsSource="{Binding Categories}" SelectedItem="{Binding SelectedCategory, Mode=TwoWay}"/>
                     </Grid>
-                    <TabControl Grid.Row="2">
-                        <TabItem Header="Connected hosts">
+                    <Grid Grid.Row="2">
+                        <Grid IsVisible="{Binding IsHostsSection}">
                             <ListBox ItemsSource="{Binding Hosts}" SelectedItem="{Binding SelectedHost}" Background="Transparent">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate x:DataType="vm:HostItemViewModel">
@@ -123,8 +128,8 @@
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
-                        </TabItem>
-                        <TabItem Header="Local services">
+                        </Grid>
+                        <Grid IsVisible="{Binding IsServicesSection}">
                             <Grid RowDefinitions="Auto,*">
                                 <Button Content="Add executable…" HorizontalAlignment="Stretch" Margin="4,8,4,12" Click="AddManagedServiceClick"/>
                                 <ListBox Grid.Row="1" ItemsSource="{Binding ManagedServices}" SelectedItem="{Binding SelectedManagedService}" Background="Transparent">
@@ -144,8 +149,8 @@
                                     </ListBox.ItemTemplate>
                                 </ListBox>
                             </Grid>
-                        </TabItem>
-                        <TabItem Header="Events">
+                        </Grid>
+                        <Grid IsVisible="{Binding IsEventsSection}">
                             <Grid RowDefinitions="Auto,*">
                                 <StackPanel Spacing="5" Margin="4,0,4,8">
                                     <ComboBox ItemsSource="{Binding EventPeriods}" SelectedItem="{Binding SelectedEventPeriod, Mode=TwoWay}" HorizontalAlignment="Stretch"/>
@@ -171,13 +176,23 @@
                                 </ListBox.ItemTemplate>
                             </ListBox>
                             </Grid>
-                        </TabItem>
-                    </TabControl>
+                        </Grid>
+                        <StackPanel IsVisible="{Binding IsSettingsSection}" Spacing="12" Margin="8">
+                            <TextBlock Text="Local data and Windows startup" Classes="label"/>
+                            <Button Content="Back up data" Command="{Binding BackupDatabaseCommand}" HorizontalAlignment="Left"/>
+                            <StackPanel IsVisible="{Binding CanConfigureLoginStartup}" Spacing="8">
+                                <CheckBox IsChecked="{Binding PanelStartAtLogin, Mode=TwoWay}" Content="Start panel at Windows login"/>
+                                <Button Content="Apply Windows startup" Command="{Binding ApplyPanelLoginStartupCommand}" HorizontalAlignment="Left"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding StorageDescription}" Foreground="#9C91FF" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding LastAction}" Foreground="#71839C" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Grid>
                 </Grid>
             </Border>
 
             <Grid Grid.Column="1">
-            <Border Classes="card" IsVisible="{Binding HasSelectedHost}">
+            <Border Classes="card" IsVisible="{Binding ShowHostDetails}">
                 <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
                     <StackPanel Spacing="4"><TextBlock Text="Host details" Classes="label"/><TextBlock Text="{Binding SelectedHost.Name, FallbackValue=No host selected}" FontSize="21" FontWeight="SemiBold"/><TextBlock Text="{Binding SelectedHost.Id}" FontSize="11" Foreground="#63748D"/></StackPanel>
                     <Grid Grid.Row="1" Margin="0,22,0,0" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" RowSpacing="14">
@@ -213,7 +228,7 @@
                     <Border Grid.Row="5" VerticalAlignment="Bottom" Background="#161D2C" CornerRadius="8" Padding="12" Margin="0,16,0,0"><TextBlock Text="Commands are queued until the host polls the API." Foreground="#7F91AA" FontSize="11" TextWrapping="Wrap"/></Border>
                 </Grid>
             </Border>
-            <Border Classes="card" IsVisible="{Binding HasSelectedManagedService}">
+            <Border Classes="card" IsVisible="{Binding ShowServiceDetails}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
                     <StackPanel Spacing="5">

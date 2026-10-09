@@ -15,6 +15,37 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     private readonly WindowsLoginStartup? _loginStartup;
     private readonly DispatcherTimer? _statusTimer;
     private int _heartbeatRefreshPending;
+    [ObservableProperty] private string _selectedSection = "Hosts";
+    public bool IsHostsSection => SelectedSection == "Hosts";
+    public bool IsServicesSection => SelectedSection == "Services";
+    public bool IsEventsSection => SelectedSection == "Events";
+    public bool IsSettingsSection => SelectedSection == "Settings";
+    public bool ShowHostDetails => IsHostsSection && HasSelectedHost;
+    public bool ShowServiceDetails => IsServicesSection && HasSelectedManagedService;
+    public int ContentColumnSpan => IsEventsSection || IsSettingsSection ? 2 : 1;
+    public string SectionTitle => SelectedSection switch
+    {
+        "Services" => "Local services",
+        "Events" => "Events",
+        "Settings" => "Settings",
+        _ => "Connected hosts",
+    };
+
+    [RelayCommand]
+    private void Navigate(string section)
+    {
+        if (section is not ("Hosts" or "Services" or "Events" or "Settings")) return;
+        SelectedSection = section;
+        if (IsHostsSection && SelectedHost is null) SelectedHost = Hosts.FirstOrDefault();
+        if (IsServicesSection && SelectedManagedService is null) SelectedManagedService = ManagedServices.FirstOrDefault();
+    }
+
+    partial void OnSelectedSectionChanged(string value)
+    {
+        foreach (var property in new[] { nameof(IsHostsSection), nameof(IsServicesSection), nameof(IsEventsSection),
+                     nameof(IsSettingsSection), nameof(ShowHostDetails), nameof(ShowServiceDetails), nameof(ContentColumnSpan), nameof(SectionTitle) })
+            OnPropertyChanged(property);
+    }
 
     [ObservableProperty] private HostItemViewModel? _selectedHost;
     [ObservableProperty] private int _totalHosts;
@@ -26,8 +57,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private string _apiStatus = "API starting";
     [ObservableProperty] private string _apiStatusColor = "#F6C85F";
     [ObservableProperty] private ManagedServiceItemViewModel? _selectedManagedService;
-    [ObservableProperty] private bool _hasSelectedHost;
-    [ObservableProperty] private bool _hasSelectedManagedService;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowHostDetails))] private bool _hasSelectedHost;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowServiceDetails))] private bool _hasSelectedManagedService;
     [ObservableProperty] private string _managedServiceStatus = "Select a local service";
     [ObservableProperty] private string _managedServiceArguments = string.Empty;
     [ObservableProperty] private string _managedServiceWorkingDirectory = string.Empty;
