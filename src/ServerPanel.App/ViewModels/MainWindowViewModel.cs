@@ -12,6 +12,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     private readonly HostRegistry _registry;
     private readonly ManagedServiceManager _managedServices;
     private readonly TimeProvider _timeProvider;
+    private readonly WindowsLoginStartup? _loginStartup;
     private readonly DispatcherTimer? _statusTimer;
     private int _heartbeatRefreshPending;
 
@@ -32,6 +33,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private string _managedServiceWorkingDirectory = string.Empty;
     [ObservableProperty] private string _managedServiceCategory = "Other";
     [ObservableProperty] private bool _managedServiceAutoRestart;
+    [ObservableProperty] private bool _managedServiceStartAtLogin;
+    [ObservableProperty] private bool _panelStartAtLogin;
+    public bool CanConfigureLoginStartup => _loginStartup is not null;
     [ObservableProperty] private int _managedServiceMaxRestartAttempts = 3;
     [ObservableProperty] private string _managedServiceHealthCheckUrl = string.Empty;
     [ObservableProperty] private bool _managedServiceForceStop;
@@ -56,11 +60,15 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public MainWindowViewModel() : this(new HostRegistry(), new ManagedServiceManager(null), "http://127.0.0.1:5088", false) { }
 
     public MainWindowViewModel(HostRegistry registry, ManagedServiceManager managedServices,
-        string apiAddress = "http://127.0.0.1:5088", bool startStatusTimer = true, TimeProvider? timeProvider = null)
+        string apiAddress = "http://127.0.0.1:5088", bool startStatusTimer = true, TimeProvider? timeProvider = null,
+        WindowsLoginStartup? loginStartup = null)
     {
         _registry = registry;
         _managedServices = managedServices;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _loginStartup = loginStartup;
+        try { _panelStartAtLogin = _loginStartup?.IsEnabled ?? false; }
+        catch (Exception exception) { LastAction = $"Windows startup status unavailable: {exception.GetType().Name}"; }
         ApiAddress = apiAddress;
         RefreshFromRegistry();
         if (startStatusTimer)
@@ -173,6 +181,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         ManagedServiceWorkingDirectory = value?.WorkingDirectory ?? string.Empty;
         ManagedServiceCategory = value?.Category ?? "Other";
         ManagedServiceAutoRestart = value?.AutoRestart ?? false;
+        ManagedServiceStartAtLogin = value?.StartAtLogin ?? false;
         ManagedServiceMaxRestartAttempts = value?.MaxRestartAttempts ?? 3;
         ManagedServiceHealthCheckUrl = value?.HealthCheckUrl ?? string.Empty;
         ManagedServiceForceStop = value?.ForceStop ?? false;
@@ -282,7 +291,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             _managedServices.UpdateLaunchSettings(selectedId, ManagedServiceArguments, ManagedServiceWorkingDirectory,
                 ManagedServiceCategory, ManagedServiceAutoRestart, ManagedServiceMaxRestartAttempts,
                 ManagedServiceHealthCheckUrl, ManagedServiceForceStop, ManagedServiceStopTimeoutSeconds,
-                ServiceEnvironment.Parse(ManagedServiceEnvironment, ManagedServiceSecretReferences));
+                ServiceEnvironment.Parse(ManagedServiceEnvironment, ManagedServiceSecretReferences), ManagedServiceStartAtLogin);
             RefreshManagedServices();
             SelectedManagedService = ManagedServices.FirstOrDefault(service => service.Id == selectedId);
             LastAction = $"Saved launch settings for {SelectedManagedService?.Name}";
@@ -298,6 +307,18 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         {
             _managedServices.OpenLogDirectory(SelectedManagedService.Id);
             LastAction = $"Opened logs for {SelectedManagedService.Name}";
+        }
+        catch (Exception exception) { LastAction = exception.Message; }
+    }
+
+    [RelayCommand]
+    private void ApplyPanelLoginStartup()
+    {
+        try
+        {
+            if (_loginStartup is null) throw new PlatformNotSupportedException("Windows startup is unavailable.");
+            _loginStartup.Apply(PanelStartAtLogin);
+            LastAction = PanelStartAtLogin ? "Windows startup enabled for this EXE and database" : "Windows startup disabled";
         }
         catch (Exception exception) { LastAction = exception.Message; }
     }
@@ -427,6 +448,7 @@ public sealed class ManagedServiceItemViewModel
         Category = snapshot.Profile.Category;
         StartsCategory = startsCategory;
         AutoRestart = snapshot.Profile.AutoRestart;
+        StartAtLogin = snapshot.Profile.StartAtLogin;
         MaxRestartAttempts = snapshot.Profile.MaxRestartAttempts;
         HealthCheckUrl = snapshot.Profile.HealthCheckUrl;
         ForceStop = snapshot.Profile.ForceStop;
@@ -450,6 +472,7 @@ public sealed class ManagedServiceItemViewModel
     public string Category { get; }
     public bool StartsCategory { get; }
     public bool AutoRestart { get; }
+    public bool StartAtLogin { get; }
     public int MaxRestartAttempts { get; }
     public string HealthCheckUrl { get; }
     public bool ForceStop { get; }

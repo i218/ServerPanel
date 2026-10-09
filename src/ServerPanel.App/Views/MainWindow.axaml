@@ -67,6 +67,10 @@
                         <TextBlock Text="{Binding StorageDescription}" FontSize="11" Foreground="#9C91FF" Margin="0,4,0,0"/>
                         <TextBlock Text="{Binding StorageStatus}" FontSize="11" Foreground="#63748D"/>
                         <Button Content="Back up data" Command="{Binding BackupDatabaseCommand}" Margin="0,8,0,0"/>
+                        <StackPanel IsVisible="{Binding CanConfigureLoginStartup}">
+                            <CheckBox IsChecked="{Binding PanelStartAtLogin, Mode=TwoWay}" Content="Start panel at Windows login" FontSize="11"/>
+                            <Button Content="Apply Windows startup" Command="{Binding ApplyPanelLoginStartupCommand}"/>
+                        </StackPanel>
                         <TextBlock Text="{Binding LastAction}" FontSize="10" Foreground="#71839C" TextWrapping="Wrap"/>
                     </StackPanel>
                 </Border>
@@ -234,6 +238,8 @@
                         <TextBlock Text="Health check URL (optional)" FontSize="11" Foreground="#9BAAC0" Margin="0,4,0,0"/>
                         <TextBox Text="{Binding ManagedServiceHealthCheckUrl, Mode=TwoWay}" PlaceholderText="http://127.0.0.1:5000/health"/>
                         <CheckBox IsChecked="{Binding ManagedServiceAutoRestart, Mode=TwoWay}" Content="Restart automatically after a crash" Margin="0,5,0,0"/>
+                        <CheckBox IsChecked="{Binding ManagedServiceStartAtLogin, Mode=TwoWay}" Content="Start this service at Windows login"/>
+                        <TextBlock Text="Requires panel Windows startup. Normal panel launch does not start this service." FontSize="11" Foreground="#71839C" TextWrapping="Wrap"/>
                         <Grid ColumnDefinitions="*,90" IsVisible="{Binding ManagedServiceAutoRestart}">
                             <TextBlock Text="Maximum restart attempts" FontSize="11" Foreground="#9BAAC0" VerticalAlignment="Center"/>
                             <NumericUpDown Grid.Column="1" Value="{Binding ManagedServiceMaxRestartAttempts, Mode=TwoWay}" Minimum="1" Maximum="20" Increment="1"/>

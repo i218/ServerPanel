@@ -81,6 +81,7 @@ public sealed class ManagedServiceStopTests
                     ALTER TABLE managed_services DROP COLUMN force_stop;
                     ALTER TABLE managed_services DROP COLUMN stop_timeout_seconds;
                     ALTER TABLE managed_services DROP COLUMN environment_json;
+                    ALTER TABLE managed_services DROP COLUMN start_at_login;
                     PRAGMA user_version=5;
                     """;
                 command.ExecuteNonQuery();

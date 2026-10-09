@@ -178,7 +178,7 @@ public sealed class ServiceEnvironmentTests
             {
                 connection.Open();
                 using var command = connection.CreateCommand();
-                command.CommandText = "ALTER TABLE managed_services DROP COLUMN environment_json; PRAGMA user_version=6;";
+                command.CommandText = "ALTER TABLE managed_services DROP COLUMN environment_json; ALTER TABLE managed_services DROP COLUMN start_at_login; PRAGMA user_version=6;";
                 command.ExecuteNonQuery();
             }
             using var migrated = new SqlitePanelStore(path);

@@ -123,6 +123,24 @@ public sealed class ManagedServiceManager : IDisposable
         return profile;
     }
 
+    public void StartLoginServices()
+    {
+        foreach (var profile in _store?.LoadManagedServices() ?? [])
+        {
+            if (!profile.StartAtLogin || _disposed) continue;
+            try
+            {
+                Start(profile.Id); // StartCore reattaches only to a verified PID/path/start time.
+                RecordEvent(profile.Id, "Login", "Windows login startup processed");
+            }
+            catch (Exception exception)
+            {
+                RecordEvent(profile.Id, "Error", $"Windows login startup failed: {exception.GetType().Name}");
+                AttentionRequired?.Invoke(this, $"{profile.Name}: Windows login startup failed ({exception.GetType().Name})");
+            }
+        }
+    }
+
     public void Start(string id)
     {
         lock (GetServiceGate(id))
@@ -297,7 +315,7 @@ public sealed class ManagedServiceManager : IDisposable
     public void UpdateLaunchSettings(string id, string arguments, string workingDirectory, string category,
         bool autoRestart, int maxRestartAttempts, string healthCheckUrl,
         bool forceStop = false, int stopTimeoutSeconds = 3,
-        IReadOnlyList<ServiceEnvironmentVariable>? environmentVariables = null)
+        IReadOnlyList<ServiceEnvironmentVariable>? environmentVariables = null, bool? startAtLogin = null)
     {
         lock (GetServiceGate(id))
         {
@@ -320,6 +338,7 @@ public sealed class ManagedServiceManager : IDisposable
                 ForceStop = forceStop,
                 StopTimeoutSeconds = Math.Clamp(stopTimeoutSeconds, 1, 120),
                 EnvironmentVariables = ServiceEnvironment.Normalize(environmentVariables ?? profile.EnvironmentVariables),
+                StartAtLogin = startAtLogin ?? profile.StartAtLogin,
             });
             CancelRecovery(id);
             RecordEvent(id, "Settings", "Launch settings updated");

@@ -7,7 +7,7 @@ namespace ServerPanel.App.Services;
 
 public sealed class SqlitePanelStore : IPanelStore
 {
-    private const int SchemaVersion = 7;
+    private const int SchemaVersion = 8;
     private readonly object _gate = new();
     private readonly string _connectionString;
     private readonly TimeProvider _timeProvider;
@@ -359,7 +359,7 @@ public sealed class SqlitePanelStore : IPanelStore
             command.CommandText = """
                 SELECT id, name, executable_path, arguments, working_directory, created_at_utc,
                        process_id, process_started_utc, category, auto_restart, max_restart_attempts, health_check_url,
-                       force_stop, stop_timeout_seconds, environment_json
+                       force_stop, stop_timeout_seconds, environment_json, start_at_login
                 FROM managed_services ORDER BY category COLLATE NOCASE, name COLLATE NOCASE;
                 """;
             using var reader = command.ExecuteReader();
@@ -371,7 +371,8 @@ public sealed class SqlitePanelStore : IPanelStore
                     reader.IsDBNull(7) ? null : Parse(reader.GetString(7)), reader.GetString(8),
                     reader.GetInt32(9) != 0, reader.GetInt32(10), reader.GetString(11),
                     reader.GetInt32(12) != 0, reader.GetInt32(13),
-                    ServiceEnvironment.Normalize(JsonSerializer.Deserialize<ServiceEnvironmentVariable[]>(reader.GetString(14)))));
+                    ServiceEnvironment.Normalize(JsonSerializer.Deserialize<ServiceEnvironmentVariable[]>(reader.GetString(14))),
+                    reader.GetInt32(15) != 0));
             return services;
         }
     }
@@ -385,16 +386,16 @@ public sealed class SqlitePanelStore : IPanelStore
             command.CommandText = """
                 INSERT INTO managed_services (
                     id, name, executable_path, arguments, working_directory, created_at_utc, process_id, process_started_utc,
-                    category, auto_restart, max_restart_attempts, health_check_url, force_stop, stop_timeout_seconds, environment_json)
+                    category, auto_restart, max_restart_attempts, health_check_url, force_stop, stop_timeout_seconds, environment_json, start_at_login)
                 VALUES ($id, $name, $executable, $arguments, $working, $created, $pid, $started,
-                    $category, $autoRestart, $maxRestartAttempts, $healthCheckUrl, $forceStop, $stopTimeout, $environment)
+                    $category, $autoRestart, $maxRestartAttempts, $healthCheckUrl, $forceStop, $stopTimeout, $environment, $startAtLogin)
                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, executable_path = excluded.executable_path,
                     arguments = excluded.arguments, working_directory = excluded.working_directory,
                     process_id = excluded.process_id, process_started_utc = excluded.process_started_utc,
                     category = excluded.category, auto_restart = excluded.auto_restart,
                     max_restart_attempts = excluded.max_restart_attempts, health_check_url = excluded.health_check_url,
                     force_stop = excluded.force_stop, stop_timeout_seconds = excluded.stop_timeout_seconds,
-                    environment_json = excluded.environment_json;
+                    environment_json = excluded.environment_json, start_at_login = excluded.start_at_login;
                 """;
             command.Parameters.AddWithValue("$id", service.Id);
             command.Parameters.AddWithValue("$name", service.Name);
@@ -411,6 +412,7 @@ public sealed class SqlitePanelStore : IPanelStore
             command.Parameters.AddWithValue("$forceStop", service.ForceStop ? 1 : 0);
             command.Parameters.AddWithValue("$stopTimeout", Math.Clamp(service.StopTimeoutSeconds, 1, 120));
             command.Parameters.AddWithValue("$environment", JsonSerializer.Serialize(ServiceEnvironment.Normalize(service.EnvironmentVariables)));
+            command.Parameters.AddWithValue("$startAtLogin", service.StartAtLogin ? 1 : 0);
             command.ExecuteNonQuery();
         }
     }
@@ -567,6 +569,8 @@ public sealed class SqlitePanelStore : IPanelStore
                 MigrateV5ToV6(connection);
             if (version is >= 1 and <= 6)
                 MigrateV6ToV7(connection);
+            if (version is >= 1 and <= 7)
+                MigrateV7ToV8(connection);
 
             PruneExpiredRecords(connection);
         }
@@ -634,7 +638,8 @@ public sealed class SqlitePanelStore : IPanelStore
                 health_check_url TEXT NOT NULL DEFAULT '',
                 force_stop INTEGER NOT NULL DEFAULT 0,
                 stop_timeout_seconds INTEGER NOT NULL DEFAULT 3,
-                environment_json TEXT NOT NULL DEFAULT '[]'
+                environment_json TEXT NOT NULL DEFAULT '[]',
+                start_at_login INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE managed_service_events (
@@ -651,8 +656,18 @@ public sealed class SqlitePanelStore : IPanelStore
                 ON host_commands(host_id, delivered_at_utc, created_at_utc);
             CREATE INDEX ix_managed_service_events_service_created
                 ON managed_service_events(service_id, created_at_utc DESC);
-            PRAGMA user_version = 7;
+            PRAGMA user_version = 8;
             """;
+        command.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
+    private static void MigrateV7ToV8(SqliteConnection connection)
+    {
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "ALTER TABLE managed_services ADD COLUMN start_at_login INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=8;";
         command.ExecuteNonQuery();
         transaction.Commit();
     }

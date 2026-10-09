@@ -5,6 +5,7 @@ namespace ServerPanel.App;
 
 sealed class Program
 {
+    internal static Services.PanelConfiguration? LoginConfiguration { get; private set; }
     // Initialization code. Don't use any Avalonia, third-party APIs or any
     // SynchronizationContext-reliant code before AppMain is called: things aren't initialized
     // yet and stuff might break.
@@ -32,7 +33,19 @@ sealed class Program
             }
             return;
         }
-        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        try
+        {
+            if (args.Length > 0 && args[0] == "--windows-login")
+                LoginConfiguration = Services.WindowsLoginStartup.ParseArguments(args);
+            using var instance = Services.PanelInstanceLease.TryAcquire();
+            if (instance is null) return;
+            BuildAvaloniaApp().StartWithClassicDesktopLifetime(LoginConfiguration is null ? args : []);
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception.Message);
+            Environment.ExitCode = 1;
+        }
     }
 
     // Avalonia configuration, don't remove; also used by visual designer.

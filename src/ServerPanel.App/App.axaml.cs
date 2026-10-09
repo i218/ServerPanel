@@ -26,7 +26,7 @@ public partial class App : Application
 
     public App()
     {
-        _configuration = PanelConfiguration.FromEnvironment();
+        _configuration = Program.LoginConfiguration ?? PanelConfiguration.FromEnvironment();
         _store = new SqlitePanelStore(_configuration.DatabasePath, _configuration.RetentionDays);
         _registry = new HostRegistry(_store);
         _managedServices = new ManagedServiceManager(_store);
@@ -43,7 +43,10 @@ public partial class App : Application
         {
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             _apiServer = new PanelApiServer(_registry, _configuration.ApiPort);
-            _mainViewModel = new MainWindowViewModel(_registry, _managedServices, _configuration.ApiAddress);
+            var loginStartup = OperatingSystem.IsWindows()
+                ? new WindowsLoginStartup(new CurrentUserLoginStartupEntry(), Environment.ProcessPath ?? "", _configuration)
+                : null;
+            _mainViewModel = new MainWindowViewModel(_registry, _managedServices, _configuration.ApiAddress, loginStartup: loginStartup);
             _ = StartApiAsync(_apiServer, _mainViewModel);
             _mainWindow = new MainWindow
             {
@@ -57,7 +60,9 @@ public partial class App : Application
                 eventArgs.Cancel = true;
                 _mainWindow.Hide();
             };
-            desktop.MainWindow = _mainWindow;
+            // The desktop lifetime automatically shows MainWindow. Do not assign it on login.
+            if (Program.LoginConfiguration is null)
+                desktop.MainWindow = _mainWindow;
             _notificationExpiry.Tick += (_, _) =>
             {
                 _notificationExpiry.Stop();
@@ -85,6 +90,8 @@ public partial class App : Application
         {
             await server.StartAsync();
             viewModel.SetApiState("API online", isHealthy: true);
+            if (Program.LoginConfiguration is not null)
+                await Task.Run(_managedServices.StartLoginServices);
         }
         catch (Exception exception)
         {
@@ -135,6 +142,9 @@ public partial class App : Application
     {
         if (_mainWindow is null)
             return;
+
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            desktop.MainWindow = _mainWindow;
 
         if (!_mainWindow.IsVisible)
             _mainWindow.Show();

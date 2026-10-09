@@ -19,7 +19,7 @@ public sealed record ManagedServiceProfile(string Id, string Name, string Execut
     int? ProcessId = null, DateTimeOffset? ProcessStartedUtc = null, string Category = "Other",
     bool AutoRestart = false, int MaxRestartAttempts = 3, string HealthCheckUrl = "",
     bool ForceStop = false, int StopTimeoutSeconds = 3,
-    IReadOnlyList<ServiceEnvironmentVariable>? EnvironmentVariables = null);
+    IReadOnlyList<ServiceEnvironmentVariable>? EnvironmentVariables = null, bool StartAtLogin = false);
 public sealed record ServiceEnvironmentVariable(string Name, string Value = "", string? SourceVariable = null);
 public sealed record ManagedServiceSnapshot(ManagedServiceProfile Profile, bool IsRunning, int? ProcessId,
     string Status, string? LastExit);
