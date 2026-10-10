@@ -68,6 +68,9 @@
                     <Button Classes="navigation" Classes.selected="{Binding IsServicesSection}" Content="◇  Services" Command="{Binding NavigateCommand}" CommandParameter="Services"/>
                     <Button Classes="navigation" Classes.selected="{Binding IsEventsSection}" Content="⌁  Events" Command="{Binding NavigateCommand}" CommandParameter="Events"/>
                     <Button Classes="navigation" Classes.selected="{Binding IsSettingsSection}" Content="⚙  Settings" Command="{Binding NavigateCommand}" CommandParameter="Settings"/>
+                    <TextBlock Text="LATEST HOST MESSAGE" Classes="label" Margin="4,12,0,0"/>
+                    <TextBlock Text="{Binding LatestHostMessage}" TextWrapping="Wrap" MaxHeight="100" TextTrimming="CharacterEllipsis" FontSize="11" Margin="4" Foreground="#F6C85F"/>
+                    <Button Classes="navigation" Content="View host messages" Command="{Binding ShowHostMessagesCommand}"/>
                 </StackPanel>
                 <Border Grid.Row="2" Margin="14" Padding="12" CornerRadius="9" Background="#121D2B">
                     <StackPanel Spacing="5">
@@ -151,12 +154,28 @@
                             </Grid>
                         </Grid>
                         <Grid IsVisible="{Binding IsEventsSection}">
-                            <Grid RowDefinitions="Auto,*">
+                            <Grid RowDefinitions="Auto,Auto,*,Auto,*">
                                 <StackPanel Spacing="5" Margin="4,0,4,8">
                                     <ComboBox ItemsSource="{Binding EventPeriods}" SelectedItem="{Binding SelectedEventPeriod, Mode=TwoWay}" HorizontalAlignment="Stretch"/>
-                                    <TextBlock Text="Period applies to this feed and service details. Up to 100 recent events; search/category narrow this list." FontSize="10" Foreground="#71839C" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Period/search/category filter the feeds below. Host messages: up to 100 matches among the latest 500." FontSize="10" Foreground="#71839C" TextWrapping="Wrap"/>
                                 </StackPanel>
-                            <ListBox Grid.Row="1" ItemsSource="{Binding AllManagedServiceEvents}" Background="Transparent">
+                                <TextBlock Grid.Row="1" Text="HOST MESSAGES" Classes="label" Margin="4,0,4,8"/>
+                                <ListBox Grid.Row="2" ItemsSource="{Binding AllHostMessages}" Background="Transparent">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:HostMessageItemViewModel">
+                                            <Border Padding="12" CornerRadius="8" Background="#172131">
+                                                <StackPanel Spacing="4">
+                                                    <TextBlock Text="{Binding HostName}" FontWeight="SemiBold"/>
+                                                    <TextBlock Text="{Binding CreatedAt}" FontSize="10" Foreground="#71839C"/>
+                                                    <TextBlock Text="{Binding Source}" FontSize="10" Foreground="#9C91FF"/>
+                                                    <TextBlock Text="{Binding Message}" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <TextBlock Grid.Row="3" Text="LOCAL PROCESS EVENTS" Classes="label" Margin="4,8"/>
+                            <ListBox Grid.Row="4" ItemsSource="{Binding AllManagedServiceEvents}" Background="Transparent">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate x:DataType="vm:ManagedServiceEventItemViewModel">
                                         <Border Padding="12" Margin="0,3" CornerRadius="8" Background="#172131" BorderBrush="#23344B" BorderThickness="1">
@@ -193,7 +212,8 @@
 
             <Grid Grid.Column="1">
             <Border Classes="card" IsVisible="{Binding ShowHostDetails}">
-                <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
                     <StackPanel Spacing="4"><TextBlock Text="Host details" Classes="label"/><TextBlock Text="{Binding SelectedHost.Name, FallbackValue=No host selected}" FontSize="21" FontWeight="SemiBold"/><TextBlock Text="{Binding SelectedHost.Id}" FontSize="11" Foreground="#63748D"/></StackPanel>
                     <Grid Grid.Row="1" Margin="0,22,0,0" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" RowSpacing="14">
                         <StackPanel><TextBlock Text="CPU" Classes="label"/><TextBlock Text="{Binding SelectedHost.CpuPercent, StringFormat={}{0:N1}%}" FontSize="18"/><ProgressBar Margin="0,7,12,0" Height="4" Maximum="100" Value="{Binding SelectedHost.CpuPercent}"/></StackPanel>
@@ -225,8 +245,25 @@
                         <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8"><Button Classes="action" Command="{Binding StartHostCommand}" Content="Start"/><Button Grid.Column="1" Classes="action" Command="{Binding RestartHostCommand}" Content="Restart"/><Button Grid.Column="2" Classes="action" Command="{Binding StopHostCommand}" Content="Stop"/></Grid>
                         <TextBlock Text="{Binding LastAction}" Foreground="#71839C" FontSize="11" TextWrapping="Wrap"/>
                     </StackPanel>
-                    <Border Grid.Row="5" VerticalAlignment="Bottom" Background="#161D2C" CornerRadius="8" Padding="12" Margin="0,16,0,0"><TextBlock Text="Commands are queued until the host polls the API." Foreground="#7F91AA" FontSize="11" TextWrapping="Wrap"/></Border>
+                    <StackPanel Grid.Row="5" Margin="0,16,0,0" Spacing="8">
+                        <TextBlock Text="HOST MESSAGES · LATEST 20" Classes="label"/>
+                        <TextBlock Text="Messages are informational. Only the client decides how to handle commands." Foreground="#7F91AA" FontSize="11" TextWrapping="Wrap"/>
+                        <ItemsControl ItemsSource="{Binding HostMessages}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:HostMessageItemViewModel">
+                                    <Border Background="#161D2C" CornerRadius="8" Padding="12" Margin="0,0,0,8">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="{Binding CreatedAt}" FontSize="10" Foreground="#71839C"/>
+                                            <TextBlock Text="{Binding Source}" FontSize="10" Foreground="#9C91FF"/>
+                                            <TextBlock Text="{Binding Message}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
                 </Grid>
+                </ScrollViewer>
             </Border>
             <Border Classes="card" IsVisible="{Binding ShowServiceDetails}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">

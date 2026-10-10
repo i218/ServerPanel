@@ -7,7 +7,7 @@ namespace ServerPanel.App.Services;
 
 public sealed class SqlitePanelStore : IPanelStore
 {
-    private const int SchemaVersion = 8;
+    private const int SchemaVersion = 9;
     private readonly object _gate = new();
     private readonly string _connectionString;
     private readonly TimeProvider _timeProvider;
@@ -303,7 +303,9 @@ public sealed class SqlitePanelStore : IPanelStore
         lock (_gate)
         {
             using var connection = OpenConnection();
+            using var transaction = connection.BeginTransaction();
             using var command = connection.CreateCommand();
+            command.Transaction = transaction;
             command.CommandText = """
                 UPDATE host_commands
                 SET status = $status, acknowledged_at_utc = $acknowledged, succeeded = $succeeded,
@@ -320,9 +322,80 @@ public sealed class SqlitePanelStore : IPanelStore
             command.Parameters.AddWithValue("$hostId", hostId);
             command.Parameters.AddWithValue("$id", commandId);
             command.Parameters.AddWithValue("$token", acknowledgement.LeaseToken);
-            return command.ExecuteNonQuery() == 1;
+            if (command.ExecuteNonQuery() != 1) return false;
+            if (NormalizeResult(acknowledgement.Result) is { } result)
+                InsertHostMessage(connection, transaction,
+                    new HostMessage("ack-" + commandId, hostId, result, now, commandId));
+            transaction.Commit();
+            return true;
         }
     }
+
+    public HostMessage SaveHostMessage(HostMessage message)
+    {
+        lock (_gate)
+        {
+            using var connection = OpenConnection();
+            using var transaction = connection.BeginTransaction();
+            InsertHostMessage(connection, transaction, message);
+            using var select = connection.CreateCommand();
+            select.Transaction = transaction;
+            select.CommandText = "SELECT id, host_id, message, created_at_utc, command_id FROM host_messages WHERE host_id=$hostId AND id=$id;";
+            select.Parameters.AddWithValue("$hostId", message.HostId);
+            select.Parameters.AddWithValue("$id", message.Id);
+            HostMessage saved;
+            using (var reader = select.ExecuteReader())
+            {
+                if (!reader.Read()) throw new InvalidOperationException("Message could not be stored.");
+                saved = ReadHostMessage(reader);
+            }
+            if (saved.Message != message.Message || saved.CommandId != message.CommandId)
+                throw new InvalidOperationException("Message id already exists with different content.");
+            transaction.Commit();
+            return saved;
+        }
+    }
+
+    private static void InsertHostMessage(SqliteConnection connection, SqliteTransaction transaction, HostMessage message)
+    {
+        using var insert = connection.CreateCommand();
+        insert.Transaction = transaction;
+        insert.CommandText = """
+            INSERT INTO host_messages (id, host_id, message, created_at_utc, command_id)
+            VALUES ($id, $hostId, $message, $created, $commandId)
+            ON CONFLICT(host_id, id) DO NOTHING;
+            """;
+        insert.Parameters.AddWithValue("$id", message.Id);
+        insert.Parameters.AddWithValue("$hostId", message.HostId);
+        insert.Parameters.AddWithValue("$message", message.Message);
+        insert.Parameters.AddWithValue("$created", Format(message.CreatedAtUtc));
+        insert.Parameters.AddWithValue("$commandId", (object?)message.CommandId ?? DBNull.Value);
+        insert.ExecuteNonQuery();
+    }
+
+    public IReadOnlyList<HostMessage> GetHostMessages(string? hostId, int limit)
+    {
+        lock (_gate)
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT id, host_id, message, created_at_utc, command_id FROM host_messages
+                WHERE $hostId IS NULL OR host_id=$hostId
+                ORDER BY created_at_utc DESC, id LIMIT $limit;
+                """;
+            command.Parameters.AddWithValue("$hostId", (object?)hostId ?? DBNull.Value);
+            command.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 500));
+            using var reader = command.ExecuteReader();
+            var messages = new List<HostMessage>();
+            while (reader.Read()) messages.Add(ReadHostMessage(reader));
+            return messages;
+        }
+    }
+
+    private static HostMessage ReadHostMessage(SqliteDataReader reader) => new(
+        reader.GetString(0), reader.GetString(1), reader.GetString(2), Parse(reader.GetString(3)),
+        reader.IsDBNull(4) ? null : reader.GetString(4));
 
     public IReadOnlyList<HostCommand> GetCommandHistory(string hostId, int limit)
     {
@@ -571,6 +644,8 @@ public sealed class SqlitePanelStore : IPanelStore
                 MigrateV6ToV7(connection);
             if (version is >= 1 and <= 7)
                 MigrateV7ToV8(connection);
+            if (version is >= 1 and <= 8)
+                MigrateV8ToV9(connection);
 
             PruneExpiredRecords(connection);
         }
@@ -656,7 +731,16 @@ public sealed class SqlitePanelStore : IPanelStore
                 ON host_commands(host_id, delivered_at_utc, created_at_utc);
             CREATE INDEX ix_managed_service_events_service_created
                 ON managed_service_events(service_id, created_at_utc DESC);
-            PRAGMA user_version = 8;
+            CREATE TABLE host_messages (
+                id TEXT NOT NULL,
+                host_id TEXT NOT NULL COLLATE NOCASE REFERENCES hosts(id) ON DELETE CASCADE,
+                message TEXT NOT NULL,
+                created_at_utc TEXT NOT NULL,
+                command_id TEXT NULL,
+                PRIMARY KEY(host_id, id)
+            );
+            CREATE INDEX ix_host_messages_created ON host_messages(created_at_utc DESC);
+            PRAGMA user_version = 9;
             """;
         command.ExecuteNonQuery();
         transaction.Commit();
@@ -668,6 +752,30 @@ public sealed class SqlitePanelStore : IPanelStore
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "ALTER TABLE managed_services ADD COLUMN start_at_login INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=8;";
+        command.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
+    private static void MigrateV8ToV9(SqliteConnection connection)
+    {
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            CREATE TABLE host_messages (
+                id TEXT NOT NULL,
+                host_id TEXT NOT NULL COLLATE NOCASE REFERENCES hosts(id) ON DELETE CASCADE,
+                message TEXT NOT NULL,
+                created_at_utc TEXT NOT NULL,
+                command_id TEXT NULL,
+                PRIMARY KEY(host_id, id)
+            );
+            CREATE INDEX ix_host_messages_created ON host_messages(created_at_utc DESC);
+            INSERT INTO host_messages (id, host_id, message, created_at_utc, command_id)
+                SELECT 'ack-' || id, host_id, result, acknowledged_at_utc, id
+                FROM host_commands WHERE acknowledged_at_utc IS NOT NULL AND result IS NOT NULL AND trim(result) != '';
+            PRAGMA user_version = 9;
+            """;
         command.ExecuteNonQuery();
         transaction.Commit();
     }
@@ -792,6 +900,7 @@ public sealed class SqlitePanelStore : IPanelStore
             DELETE FROM host_commands
             WHERE acknowledged_at_utc IS NOT NULL AND acknowledged_at_utc < $cutoff;
             DELETE FROM managed_service_events WHERE created_at_utc < $cutoff;
+            DELETE FROM host_messages WHERE created_at_utc < $cutoff;
             """;
         command.Parameters.AddWithValue("$cutoff", cutoff);
         command.ExecuteNonQuery();

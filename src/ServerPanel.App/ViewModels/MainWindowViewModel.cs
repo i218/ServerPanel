@@ -96,6 +96,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public ObservableCollection<ManagedServiceEventItemViewModel> AllManagedServiceEvents { get; } = [];
     public ObservableCollection<string> Categories { get; } = ["All categories"];
     public ObservableCollection<MetricBarViewModel> CpuHistory { get; } = [];
+    public ObservableCollection<HostMessageItemViewModel> HostMessages { get; } = [];
+    public ObservableCollection<HostMessageItemViewModel> AllHostMessages { get; } = [];
+    [ObservableProperty] private string _latestHostMessage = "No host messages yet";
     [ObservableProperty] private string _historySummary = "No stored history";
     public string ApiAddress { get; }
     public string StorageDescription => _registry.StorageDescription;
@@ -114,6 +117,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         catch (Exception exception) { LastAction = $"Windows startup status unavailable: {exception.GetType().Name}"; }
         ApiAddress = apiAddress;
         RefreshFromRegistry();
+        _registry.MessagesChanged += OnMessagesChanged;
         if (startStatusTimer)
         {
             _registry.HeartbeatRecorded += OnHeartbeatRecorded;
@@ -127,6 +131,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public void Dispose()
     {
         _registry.HeartbeatRecorded -= OnHeartbeatRecorded;
+        _registry.MessagesChanged -= OnMessagesChanged;
         _managedServices.StateChanged -= OnManagedServiceStateChanged;
         _statusTimer?.Stop();
     }
@@ -179,7 +184,38 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         RefreshManagedServices();
         RefreshAllManagedServiceEvents();
         RefreshCategories();
+        RefreshHostMessages();
     }
+
+    private void OnMessagesChanged(object? sender, EventArgs args)
+    {
+        if (Dispatcher.UIThread.CheckAccess()) RefreshHostMessages();
+        else Dispatcher.UIThread.Post(RefreshHostMessages);
+    }
+
+    private void RefreshHostMessages()
+    {
+        HostMessages.Clear();
+        if (SelectedHost is { } selected)
+            foreach (var message in _registry.GetMessages(selected.Id, 20))
+                HostMessages.Add(new HostMessageItemViewModel(message, selected.Name));
+        AllHostMessages.Clear();
+        var period = GetEventPeriod();
+        foreach (var message in _registry.GetMessages(limit: 500))
+        {
+            var host = _registry.GetHost(message.HostId);
+            if (host is null || !MatchesFilter(host) ||
+                period.From is { } from && message.CreatedAtUtc < from ||
+                period.To is { } to && message.CreatedAtUtc >= to) continue;
+            AllHostMessages.Add(new HostMessageItemViewModel(message, host.Name));
+            if (AllHostMessages.Count >= 100) break;
+        }
+        var latest = _registry.GetMessages(limit: 1).FirstOrDefault();
+        LatestHostMessage = latest is null ? "No host messages yet"
+            : $"{_registry.GetHost(latest.HostId)?.Name ?? latest.HostId}: {latest.Message}";
+    }
+
+    [RelayCommand] private void ShowHostMessages() => Navigate("Events");
 
     private void RefreshManagedServices()
     {
@@ -239,6 +275,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     partial void OnSelectedHostChanged(HostItemViewModel? value)
     {
         HasSelectedHost = value is not null;
+        RefreshHostMessages();
         if (value is not null && SelectedManagedService is not null)
             SelectedManagedService = null;
         CpuHistory.Clear();
@@ -377,6 +414,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         RefreshManagedServiceEvents(SelectedManagedService?.Id);
         RefreshAllManagedServiceEvents();
+        RefreshHostMessages();
     }
 
     private (DateTimeOffset? From, DateTimeOffset? To) GetEventPeriod()
@@ -460,6 +498,16 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 }
 
 public sealed record MetricBarViewModel(double Height, double CpuPercent);
+
+public sealed class HostMessageItemViewModel(HostMessage message, string hostName)
+{
+    public string HostName { get; } = hostName;
+    public string HostId { get; } = message.HostId;
+    public string Message { get; } = message.Message;
+    public string CreatedAt { get; } = message.CreatedAtUtc.ToLocalTime().ToString("dd.MM HH:mm:ss");
+    public string Source { get; } = message.CommandId is null ? "MESSAGE" : "COMMAND REPLY";
+    public string? CommandId { get; } = message.CommandId;
+}
 
 public sealed class ManagedServiceEventItemViewModel(ManagedServiceEvent serviceEvent,
     string serviceName = "", string category = "")

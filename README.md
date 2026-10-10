@@ -12,6 +12,7 @@ ServerPanel is intended for small services on one machine: bots, websites, backg
 - CPU, memory, request volume, error rate, uptime, health, version, and aggregated host statistics.
 - An embedded HTTP API at `http://127.0.0.1:5088`.
 - A `start`, `stop`, and `restart` command queue with leases, acknowledgements, and redelivery after a timeout.
+- Persistent client messages and visible command replies; message text never triggers actions automatically.
 - Local application profiles with process start and stop controls in the GUI.
 - Configurable shutdown: close the main window with a timeout, or terminate the process tree immediately.
 - Hold Shift and the local Stop button for five seconds to force-terminate the selected process, with a countdown on the button. Releasing either cancels the countdown.
@@ -144,12 +145,21 @@ public sealed record HostCommand(string Id, string Action, DateTimeOffset Create
 | `GET` | `/api/hosts` | Snapshot of all hosts |
 | `GET` | `/api/summary` | Aggregated statistics |
 | `GET` | `/api/storage` | Persistent-storage status |
+| `POST` | `/api/hosts/{id}/messages` | Receive a client message (`message`, optional GUID `id`) |
+| `GET` | `/api/hosts/{id}/messages?limit=100` | Messages from one host |
+| `GET` | `/api/messages?limit=100` | Messages from all hosts |
 | `GET` | `/api/hosts/{id}/history?limit=120` | Host metric history, up to 1000 samples |
 | `POST` | `/api/hosts/{id}/commands` | Enqueue a command |
 | `GET` | `/api/hosts/{id}/commands/history?limit=100` | Command status history |
 | `POST` | `/api/hosts/{id}/commands/{commandId}/ack` | Acknowledge success or failure for an active lease |
 
 ## Verification and operating notes
+
+### Client replies
+
+A registered host can send `{"message":"Players are online. Send Stop again if yes."}` to `/api/hosts/{id}/messages`. Messages are plain text, limited to 2000 characters. An optional 32-character GUID `id` lets the client retry without duplicates. The existing ACK `result` is also displayed as a reply when the lease is valid.
+
+Messages appear immediately in the host card, Events, and the sidebar. They persist in SQLite and backups for the configured retention period. The client owns the meaning of a reply and any confirmation logic: the panel does not execute or requeue commands based on message text. A second manual Stop creates a new command. Do not include credentials or personal data in messages. Schema v9 migrates existing command results, with a backup before migration.
 
 ```powershell
 dotnet build ServerPanel.slnx -c Debug
@@ -169,6 +179,7 @@ The **Back up data** button creates a verified SQLite backup while the panel is 
 The detailed guides below are currently in Russian:
 
 - [Host integration](docs/инструкции/подключение-хоста.md)
+- [Client messages and command replies](docs/инструкции/сообщения-клиентов.md)
 - [Local service shutdown and Shift-hold force stop](docs/инструкции/остановка-локальных-сервисов.md)
 - [Environment variables and secret references](docs/инструкции/переменные-окружения.md)
 - [Event period filter](docs/инструкции/фильтр-событий.md)

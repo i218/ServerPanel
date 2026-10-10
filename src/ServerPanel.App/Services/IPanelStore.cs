@@ -13,6 +13,8 @@ public interface IPanelStore : IDisposable
     IReadOnlyList<HostCommand> LeaseCommands(string hostId, TimeSpan leaseDuration);
     bool AcknowledgeCommand(string hostId, string commandId, CommandAcknowledgement acknowledgement);
     IReadOnlyList<HostCommand> GetCommandHistory(string hostId, int limit);
+    HostMessage SaveHostMessage(HostMessage message);
+    IReadOnlyList<HostMessage> GetHostMessages(string? hostId, int limit);
     IReadOnlyList<ManagedServiceProfile> LoadManagedServices();
     void SaveManagedService(ManagedServiceProfile service);
     void DeleteManagedService(string id);

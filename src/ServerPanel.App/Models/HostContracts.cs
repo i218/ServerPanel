@@ -14,6 +14,9 @@ public sealed record HostCommand(string Id, string Action, DateTimeOffset Create
     string Status = "Pending", DateTimeOffset? LeaseExpiresAtUtc = null, string? LeaseToken = null,
     DateTimeOffset? AcknowledgedAtUtc = null, bool? Succeeded = null, string? Result = null);
 public sealed record CommandAcknowledgement(string LeaseToken, bool Succeeded, string? Result = null);
+public sealed record HostMessageRequest(string Message, string? Id = null);
+public sealed record HostMessage(string Id, string HostId, string Message, DateTimeOffset CreatedAtUtc,
+    string? CommandId = null);
 public sealed record ManagedServiceProfile(string Id, string Name, string ExecutablePath,
     string Arguments, string WorkingDirectory, DateTimeOffset CreatedAtUtc,
     int? ProcessId = null, DateTimeOffset? ProcessStartedUtc = null, string Category = "Other",

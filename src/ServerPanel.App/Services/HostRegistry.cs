@@ -11,8 +11,39 @@ public sealed class HostRegistry
     private readonly ConcurrentDictionary<string, string> _commandHosts = new(StringComparer.OrdinalIgnoreCase);
     private readonly IPanelStore? _store;
     private readonly TimeProvider _timeProvider;
+    private readonly ConcurrentDictionary<(string Host, string Id), HostMessage> _messages = new();
 
     public event EventHandler<HostHeartbeatEventArgs>? HeartbeatRecorded;
+    public event EventHandler? MessagesChanged;
+
+    public HostMessage RecordMessage(string hostId, HostMessageRequest request)
+    {
+        var host = GetHost(hostId) ?? throw new KeyNotFoundException("Host is not registered.");
+        if (string.IsNullOrWhiteSpace(request.Message) || request.Message.Length > 2000 || request.Message.Contains('\0'))
+            throw new ArgumentException("Message must contain 1–2000 characters and no NUL characters.");
+        if (request.Id is not null && !Guid.TryParseExact(request.Id, "N", out _))
+            throw new ArgumentException("Optional message id must be a GUID in N format (32 hexadecimal characters).");
+        var message = new HostMessage(request.Id?.ToLowerInvariant() ?? Guid.NewGuid().ToString("N"),
+            host.Id, request.Message.Trim(), _timeProvider.GetUtcNow());
+        var saved = SaveMessage(message);
+        MessagesChanged?.Invoke(this, EventArgs.Empty);
+        return saved;
+    }
+
+    private HostMessage SaveMessage(HostMessage message)
+    {
+        if (_store is not null) return _store.SaveHostMessage(message);
+        var saved = _messages.GetOrAdd((message.HostId.ToUpperInvariant(), message.Id), message);
+        if (saved.Message != message.Message || saved.CommandId != message.CommandId)
+            throw new InvalidOperationException("Message id already exists with different content.");
+        return saved;
+    }
+
+    public IReadOnlyList<HostMessage> GetMessages(string? hostId = null, int limit = 100) =>
+        _store?.GetHostMessages(hostId, Math.Clamp(limit, 1, 500)) ?? _messages.Values
+            .Where(message => hostId is null || string.Equals(message.HostId, hostId, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(message => message.CreatedAtUtc).ThenBy(message => message.Id)
+            .Take(Math.Clamp(limit, 1, 500)).ToArray();
 
     public HostRegistry(IPanelStore? store = null, TimeProvider? timeProvider = null)
     {
@@ -94,7 +125,11 @@ public sealed class HostRegistry
     public bool AcknowledgeCommand(string hostId, string commandId, CommandAcknowledgement acknowledgement)
     {
         if (_store is not null)
-            return _store.AcknowledgeCommand(hostId, commandId, acknowledgement);
+        {
+            var acknowledged = _store.AcknowledgeCommand(hostId, commandId, acknowledgement);
+            if (acknowledged) MessagesChanged?.Invoke(this, EventArgs.Empty);
+            return acknowledged;
+        }
         if (!_commandHosts.TryGetValue(commandId, out var commandHost) ||
             !string.Equals(commandHost, hostId, StringComparison.OrdinalIgnoreCase))
             return false;
@@ -113,7 +148,12 @@ public sealed class HostRegistry
                 ? null
                 : acknowledgement.Result.Length <= 2000 ? acknowledgement.Result.Trim() : acknowledgement.Result[..2000],
         };
-        return _commandHistory.TryUpdate(commandId, updated, command);
+        if (!_commandHistory.TryUpdate(commandId, updated, command)) return false;
+        if (updated.Result is not null)
+            SaveMessage(new HostMessage("ack-" + commandId, commandHost, updated.Result,
+                updated.AcknowledgedAtUtc!.Value, commandId));
+        MessagesChanged?.Invoke(this, EventArgs.Empty);
+        return true;
     }
 
     public IReadOnlyList<HostCommand> GetCommandHistory(string hostId, int limit = 100) =>

@@ -11,6 +11,7 @@ public sealed class PanelApiServer : IAsyncDisposable
     private readonly HostRegistry _registry;
     private readonly int _port;
     private WebApplication? _application;
+    public string? ListeningAddress => _application?.Urls.FirstOrDefault();
 
     public PanelApiServer(HostRegistry registry, int port = 5088)
     {
@@ -39,6 +40,16 @@ public sealed class PanelApiServer : IAsyncDisposable
         app.MapGet("/api/hosts", () => Results.Ok(_registry.GetHosts()));
         app.MapGet("/api/summary", () => Results.Ok(_registry.GetSummary()));
         app.MapGet("/api/storage", () => Results.Ok(_registry.GetStorageInfo()));
+        app.MapGet("/api/messages", (int? limit) => Results.Ok(_registry.GetMessages(limit: limit ?? 100)));
+        app.MapGet("/api/hosts/{id}/messages", (string id, int? limit) =>
+            Results.Ok(_registry.GetMessages(id, limit ?? 100)));
+        app.MapPost("/api/hosts/{id}/messages", (string id, HostMessageRequest request) =>
+        {
+            try { return Results.Ok(_registry.RecordMessage(id, request)); }
+            catch (KeyNotFoundException e) { return Results.NotFound(new { error = e.Message }); }
+            catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
+            catch (InvalidOperationException e) { return Results.Conflict(new { error = e.Message }); }
+        });
         app.MapGet("/api/hosts/{id}/history", (string id, int? limit) =>
             Results.Ok(_registry.GetHeartbeatHistory(id, limit ?? 120)));
         app.MapGet("/api/hosts/{id}/commands/history", (string id, int? limit) =>

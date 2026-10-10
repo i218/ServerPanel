@@ -138,7 +138,7 @@ public sealed class WindowsLoginStartupTests
             {
                 connection.Open();
                 using var command = connection.CreateCommand();
-                command.CommandText = "ALTER TABLE managed_services DROP COLUMN start_at_login; PRAGMA user_version=7;";
+                command.CommandText = "DROP TABLE host_messages; ALTER TABLE managed_services DROP COLUMN start_at_login; PRAGMA user_version=7;";
                 command.ExecuteNonQuery();
             }
             var backup = Path.Combine(directory, "backup.db");

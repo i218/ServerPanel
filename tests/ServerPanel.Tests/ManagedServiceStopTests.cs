@@ -78,6 +78,7 @@ public sealed class ManagedServiceStopTests
                 connection.Open();
                 using var command = connection.CreateCommand();
                 command.CommandText = """
+                    DROP TABLE host_messages;
                     ALTER TABLE managed_services DROP COLUMN force_stop;
                     ALTER TABLE managed_services DROP COLUMN stop_timeout_seconds;
                     ALTER TABLE managed_services DROP COLUMN environment_json;
