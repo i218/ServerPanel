@@ -1,59 +1,62 @@
 # ServerPanel
 
-Локальная desktop-панель на C# 14 / .NET 10 и Avalonia 12 для наблюдения за приложениями-хостами и управления ими.
+**English** | [Русский](README.ru.md)
 
-Первый вертикальный срез уже включает:
+A local desktop panel built with C# 14 / .NET 10 and Avalonia 12 for monitoring and managing application hosts.
 
-- dashboard со статусами `ONLINE / STALE / OFFLINE`;
-- CPU, память, нагрузку, ошибки, uptime, health и версию;
-- агрегаты по всем подключенным приложениям;
-- встроенный HTTP API на `http://127.0.0.1:5088`;
-- очередь команд `start`, `stop`, `restart`;
-- аренда команд с подтверждением исполнения и повторной выдачей после таймаута;
-- локальные профили приложений с запуском и остановкой процессов из GUI;
-- настраиваемая остановка: закрытие главного окна с таймаутом или немедленное завершение дерева процессов;
-- Shift + удержание Stop 5 секунд с обратным отсчётом для принудительного завершения выбранного локального процесса;
-- окружение каждого профиля и обязательные ссылки на секреты из переменных Windows без записи самих секретов в SQLite;
-- ротация `stdout`/`stderr`, долговременный журнал событий и быстрый переход к папке логов;
-- категории приложений с группировкой подключённых хостов и локальных сервисов;
-- ограниченный автоматический перезапуск локальных процессов после аварийного выхода;
-- необязательная HTTP-проверка здоровья локального сервиса;
-- общий поиск, фильтр категорий и долговременная лента событий процессов;
-- фильтр событий за час, сутки, неделю или всю сохранённую историю;
-- боковая навигация Overview / Services / Events / Settings вместо внутренних вкладок; backup и автозапуск панели находятся в Settings;
-- явные выключенные по умолчанию настройки запуска панели и выбранных сервисов при входе в Windows;
-- уведомления Windows о выходе локального процесса и ухудшении его HTTP health check;
-- event-driven обновление интерфейса сразу после каждого heartbeat;
-- фоновое обновление временных статусов `ONLINE / STALE / OFFLINE` без ручной кнопки;
-- SQLite-память последних состояний, истории метрик и недоставленных команд.
+ServerPanel is intended for small services on one machine: bots, websites, background applications, and dedicated game servers.
 
-## Запуск
+## Features
+
+- A dashboard with `ONLINE / STALE / OFFLINE` status indicators.
+- CPU, memory, request volume, error rate, uptime, health, version, and aggregated host statistics.
+- An embedded HTTP API at `http://127.0.0.1:5088`.
+- A `start`, `stop`, and `restart` command queue with leases, acknowledgements, and redelivery after a timeout.
+- Local application profiles with process start and stop controls in the GUI.
+- Configurable shutdown: close the main window with a timeout, or terminate the process tree immediately.
+- Hold Shift and the local Stop button for five seconds to force-terminate the selected process, with a countdown on the button. Releasing either cancels the countdown.
+- Per-profile environment variables and required references to Windows secret variables, without storing the resolved secrets in SQLite.
+- Rotated `stdout`/`stderr` logs, persistent process events, and quick access to the logs folder.
+- Application categories and grouped host and local-service lists.
+- Bounded automatic restart after a local process crashes.
+- Optional HTTP health checks for local services.
+- Search, category filters, and a persistent process-event feed.
+- Event filters for the last hour, day, week, or all retained history.
+- Sidebar navigation: Overview / Services / Events / Settings. Backup and panel login startup are in Settings.
+- Explicit, disabled-by-default Windows login startup settings for the panel and selected services.
+- Windows notifications for local process exits and degraded HTTP health checks.
+- Event-driven GUI refresh after every heartbeat, plus automatic time-based status updates. No manual refresh button is needed.
+- SQLite persistence for the latest host states, metric history, and undelivered commands.
+
+## Run
+
+To run from source, install the .NET 10 SDK:
 
 ```powershell
 dotnet run --project src/ServerPanel.App
 ```
 
-Приложение работает через системный трей и не занимает место в панели задач. Закрытие окна скрывает панель, но оставляет API запущенным. Нажмите на значок ServerPanel в трее, чтобы вернуть окно; для полного завершения выберите `Выход` в контекстном меню значка.
+The application uses the system tray and does not occupy the taskbar. Closing the window hides the panel but leaves its API running. Click the ServerPanel tray icon to show the window again; choose Exit (`Выход`) from its context menu to shut down the panel completely.
 
-API намеренно слушает только loopback. Текущий сценарий — локальная панель для ботов, сайтов, фоновых приложений и игровых серверов на этой машине. Выставлять API в сеть нельзя.
+The API deliberately listens on loopback only. This is a local management panel for applications on the same machine. Do not expose its API to the network.
 
-По умолчанию данные сохраняются в `%LOCALAPPDATA%\ServerPanel\serverpanel.db`. История heartbeat и журнал доставленных команд хранятся 30 дней; последний снимок каждого хоста остаётся до явного удаления в будущей административной функции.
+By default, data is stored in `%LOCALAPPDATA%\ServerPanel\serverpanel.db`. Heartbeat history and delivered command history are retained for 30 days. The latest snapshot of each host remains until explicit removal through a future administrative feature.
 
-Вывод локально запускаемых процессов пишется в `%LOCALAPPDATA%\ServerPanel\logs\<profile-id>\stdout.log` и `stderr.log` (либо рядом с переопределённой БД). Каждый файл ограничен 5 МБ и имеет до трёх архивов. События запуска, остановки, выхода и изменения настроек сохраняются в SQLite на срок общего retention и отображаются в карточке сервиса.
+Output from managed local processes is written to `%LOCALAPPDATA%\ServerPanel\logs\<profile-id>\stdout.log` and `stderr.log`, or next to the overridden database location. Each log file is limited to 5 MB and has up to three rotated archives. Start, stop, exit, and configuration-change events are stored in SQLite for the configured retention period and displayed in the service card.
 
-Текущий статус API виден в боковой панели. Ошибка startup/bind записывается в `serverpanel.log` рядом с БД, поэтому занятый или запрещённый Windows-порт больше не остаётся незаметным.
+The sidebar shows the API status. Startup and bind errors are written to `serverpanel.log` next to the database, so an occupied or Windows-restricted port does not fail silently.
 
-Настройки процесса:
+### Configuration
 
-| Переменная | По умолчанию | Назначение |
-|---|---:|---|
-| `SERVERPANEL_DATABASE_PATH` | `%LOCALAPPDATA%\ServerPanel\serverpanel.db` | Путь к SQLite-файлу |
-| `SERVERPANEL_API_PORT` | `5088` | Порт loopback API; `0` выбирает свободный порт для диагностики |
-| `SERVERPANEL_RETENTION_DAYS` | `30` | Retention истории, от 1 до 3650 дней |
+| Environment variable | Default | Purpose |
+|---|---|---|
+| `SERVERPANEL_DATABASE_PATH` | `%LOCALAPPDATA%\ServerPanel\serverpanel.db` | SQLite file path |
+| `SERVERPANEL_API_PORT` | `5088` | Loopback API port; `0` selects an available port for diagnostics |
+| `SERVERPANEL_RETENTION_DAYS` | `30` | History retention, from 1 to 3650 days |
 
-## Подключение хоста
+## Connect a host
 
-Хост раз в 5–10 секунд отправляет heartbeat:
+A host sends a heartbeat every 5–10 seconds:
 
 ```http
 POST http://127.0.0.1:5088/api/hosts/public-web/heartbeat
@@ -74,13 +77,13 @@ Content-Type: application/json
 }
 ```
 
-Затем забирает команды в аренду. У команды стабильный `id` и временный `leaseToken`; хост подтверждает результат через ACK. Если подтверждение не пришло за 30 секунд, панель выдаёт команду снова. Поэтому доставка имеет семантику at-least-once: обработчик обязан быть идемпотентным по `id`.
+It then leases queued commands. A command has a stable `id` and a temporary `leaseToken`; the host acknowledges the result through ACK. If no acknowledgement arrives within 30 seconds, the panel makes the command available again. Delivery is therefore at-least-once: the handler must be idempotent by command `id`.
 
 ```http
 GET http://127.0.0.1:5088/api/hosts/public-web/commands
 ```
 
-Пример фонового клиента для ASP.NET Core:
+Example background-client loop for ASP.NET Core:
 
 ```csharp
 using var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:5088") };
@@ -110,7 +113,7 @@ while (!stoppingToken.IsCancellationRequested)
         string? result;
         try
         {
-            await HandleCommandAsync(command, stoppingToken); // allowlist + идемпотентность по Id
+            await HandleCommandAsync(command, stoppingToken); // allowlist + idempotency by Id
             succeeded = true;
             result = "completed";
         }
@@ -131,34 +134,48 @@ public sealed record HostCommand(string Id, string Action, DateTimeOffset Create
     string Status, DateTimeOffset LeaseExpiresAtUtc, string LeaseToken);
 ```
 
-Дополнительные endpoints:
+`HandleCommandAsync` is host-specific: restrict actions to an allowlist and implement idempotent execution. This loop is an integration example, not a complete standalone application.
 
-| Метод | Маршрут | Назначение |
+### Additional endpoints
+
+| Method | Route | Purpose |
 |---|---|---|
-| `GET` | `/health` | Проверка API панели |
-| `GET` | `/api/hosts` | Снимок всех хостов |
-| `GET` | `/api/summary` | Агрегированная статистика |
-| `GET` | `/api/storage` | Состояние длительного хранилища |
-| `GET` | `/api/hosts/{id}/history?limit=120` | История метрик хоста, до 1000 samples |
-| `POST` | `/api/hosts/{id}/commands` | Положить команду в очередь |
-| `GET` | `/api/hosts/{id}/commands/history?limit=100` | История состояний команд |
-| `POST` | `/api/hosts/{id}/commands/{commandId}/ack` | Подтвердить успех или ошибку для действующей аренды |
+| `GET` | `/health` | Panel API health check |
+| `GET` | `/api/hosts` | Snapshot of all hosts |
+| `GET` | `/api/summary` | Aggregated statistics |
+| `GET` | `/api/storage` | Persistent-storage status |
+| `GET` | `/api/hosts/{id}/history?limit=120` | Host metric history, up to 1000 samples |
+| `POST` | `/api/hosts/{id}/commands` | Enqueue a command |
+| `GET` | `/api/hosts/{id}/commands/history?limit=100` | Command status history |
+| `POST` | `/api/hosts/{id}/commands/{commandId}/ack` | Acknowledge success or failure for an active lease |
 
-## Проверка
-
-[Настройка остановки локальных сервисов](docs/инструкции/остановка-локальных-сервисов.md).
-
-[Переменные окружения и ссылки на секреты](docs/инструкции/переменные-окружения.md).
-
-[Фильтр событий по периоду](docs/инструкции/фильтр-событий.md).
-
-[Автозапуск при входе в Windows](docs/инструкции/автозапуск-при-входе.md).
-
-Кнопка **Back up data** создаёт проверенную SQLite-копию при работающей панели. Доступны также `--backup` и `--restore`; восстановление выполняется в новый файл. [Инструкция резервирования и восстановления](docs/инструкции/резервирование-и-восстановление.md).
+## Verification and operating notes
 
 ```powershell
 dotnet build ServerPanel.slnx -c Debug
 dotnet test ServerPanel.slnx -c Debug --no-build
 ```
 
-Локальные профили запуска хранят EXE, аргументы, рабочую папку, категорию и политику восстановления в SQLite. При включённом автоперезапуске панель делает ограниченное число попыток с увеличивающейся задержкой; ручная остановка никогда не запускает восстановление. Процессы продолжают работать после выхода из панели; при следующем запуске ServerPanel подключается к сохранённому PID только если совпали путь к EXE и время старта. Чужие процессы по имени не ищутся. Автозапуск при входе настраивается отдельно для панели и каждого профиля. Подробный вектор развития находится в [roadmap](docs/планы/развитие.md). SQLite-файл не зашифрован: не отправляйте в heartbeat секреты, токены или персональные данные.
+Local launch profiles store the executable path, arguments, working directory, category, and recovery policy in SQLite. When automatic restart is enabled, the panel makes a bounded number of attempts with increasing delays. A manual stop never triggers recovery.
+
+Managed processes continue running after the panel exits. On its next launch, ServerPanel reattaches to a saved PID only when the executable path and process start time match. It does not search for unrelated processes by name. Windows login startup is configured separately for the panel and each profile.
+
+**The SQLite file is not encrypted.** Do not send secrets, tokens, or personal data in heartbeats. Ordinary profile environment values are stored in plain text; use secret-variable references for credentials. A child application can still print secrets to its own captured logs.
+
+The **Back up data** button creates a verified SQLite backup while the panel is running. The `--backup` and `--restore` options are also available; restore writes to a new file.
+
+### Detailed guides
+
+The detailed guides below are currently in Russian:
+
+- [Host integration](docs/инструкции/подключение-хоста.md)
+- [Local service shutdown and Shift-hold force stop](docs/инструкции/остановка-локальных-сервисов.md)
+- [Environment variables and secret references](docs/инструкции/переменные-окружения.md)
+- [Event period filter](docs/инструкции/фильтр-событий.md)
+- [Windows login startup](docs/инструкции/автозапуск-при-входе.md)
+- [Backup and restore](docs/инструкции/резервирование-и-восстановление.md)
+- [Development roadmap](docs/планы/развитие.md)
+
+## Documentation languages
+
+`README.md` is the default English entry point; `README.ru.md` is the Russian version. Update both when features, configuration, or API examples change, and include both in release packages.
