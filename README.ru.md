@@ -13,6 +13,7 @@
 - агрегаты по всем подключенным приложениям;
 - встроенный HTTP API на `http://127.0.0.1:5088`;
 - очередь команд `start`, `stop`, `restart`;
+- срок актуальности команд 60 секунд и привязка Stop/Restart к сеансу, чтобы не выполнить старые действия после перезапуска клиента;
 - сохраняемые сообщения клиентов и видимые ответы на команды; текст сообщения сам по себе ничего не выполняет;
 - аренда команд с подтверждением исполнения и повторной выдачей после таймаута;
 - локальные профили приложений с запуском и остановкой процессов из GUI;
@@ -89,6 +90,7 @@ GET http://127.0.0.1:5088/api/hosts/public-web/commands
 
 ```csharp
 using var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:5088") };
+var sessionId = Guid.NewGuid().ToString("N"); // once per client process startup
 
 while (!stoppingToken.IsCancellationRequested)
 {
@@ -104,13 +106,17 @@ while (!stoppingToken.IsCancellationRequested)
         uptimeSeconds = (long)TimeSpan.FromMilliseconds(Environment.TickCount64).TotalSeconds,
         version = "1.4.2",
         health = "Healthy",
-        category = "Sites"
+        category = "Sites",
+        sessionId
     }, stoppingToken);
 
     var commands = await http.GetFromJsonAsync<HostCommand[]>(
-        "/api/hosts/public-web/commands", stoppingToken) ?? [];
+        $"/api/hosts/public-web/commands?sessionId={sessionId}", stoppingToken) ?? [];
     foreach (var command in commands)
     {
+        if (command.ExpiresAtUtc <= DateTimeOffset.UtcNow ||
+            command.TargetSessionId is not null && command.TargetSessionId != sessionId)
+            continue;
         var succeeded = false;
         string? result;
         try
@@ -126,14 +132,15 @@ while (!stoppingToken.IsCancellationRequested)
 
         using var ack = await http.PostAsJsonAsync(
             $"/api/hosts/public-web/commands/{command.Id}/ack",
-            new { leaseToken = command.LeaseToken, succeeded, result }, stoppingToken);
+            new { leaseToken = command.LeaseToken, sessionId, succeeded, result }, stoppingToken);
         ack.EnsureSuccessStatusCode();
     }
     await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
 }
 
 public sealed record HostCommand(string Id, string Action, DateTimeOffset CreatedAtUtc,
-    string Status, DateTimeOffset LeaseExpiresAtUtc, string LeaseToken);
+    string Status, DateTimeOffset LeaseExpiresAtUtc, string LeaseToken,
+    DateTimeOffset ExpiresAtUtc, string? TargetSessionId);
 ```
 
 Дополнительные endpoints:
@@ -153,6 +160,8 @@ public sealed record HostCommand(string Id, string Action, DateTimeOffset Create
 | `POST` | `/api/hosts/{id}/commands/{commandId}/ack` | Подтвердить успех или ошибку для действующей аренды |
 
 ## Проверка
+
+Команды выдаются повторно только в пределах 60 секунд от постановки в очередь. Уже действующая аренда допускает ACK до своего срока; это не таймаут выполнения. Новый `sessionId` создаётся один раз на запуск процесса клиента и передаётся в heartbeat, опрос команд и ACK. Stop/Restart прежнего сеанса отменяются. Старые клиенты без ID сеанса совместимы, но защищены только TTL. При переходе на SQLite v10 старые незавершённые команды сразу истекают, а не исполняются после обновления. [Инструкция о сроках и сеансах](docs/инструкции/срок-и-сеансы-команд.md).
 
 ### Ответы клиентов
 

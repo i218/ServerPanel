@@ -12,6 +12,7 @@ ServerPanel is intended for small services on one machine: bots, websites, backg
 - CPU, memory, request volume, error rate, uptime, health, version, and aggregated host statistics.
 - An embedded HTTP API at `http://127.0.0.1:5088`.
 - A `start`, `stop`, and `restart` command queue with leases, acknowledgements, and redelivery after a timeout.
+- A 60-second command validity window and session-bound Stop/Restart commands to prevent stale actions after client restarts.
 - Persistent client messages and visible command replies; message text never triggers actions automatically.
 - Local application profiles with process start and stop controls in the GUI.
 - Configurable shutdown: close the main window with a timeout, or terminate the process tree immediately.
@@ -88,6 +89,7 @@ Example background-client loop for ASP.NET Core:
 
 ```csharp
 using var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:5088") };
+var sessionId = Guid.NewGuid().ToString("N"); // once per client process startup
 
 while (!stoppingToken.IsCancellationRequested)
 {
@@ -103,13 +105,17 @@ while (!stoppingToken.IsCancellationRequested)
         uptimeSeconds = (long)TimeSpan.FromMilliseconds(Environment.TickCount64).TotalSeconds,
         version = "1.4.2",
         health = "Healthy",
-        category = "Sites"
+        category = "Sites",
+        sessionId
     }, stoppingToken);
 
     var commands = await http.GetFromJsonAsync<HostCommand[]>(
-        "/api/hosts/public-web/commands", stoppingToken) ?? [];
+        $"/api/hosts/public-web/commands?sessionId={sessionId}", stoppingToken) ?? [];
     foreach (var command in commands)
     {
+        if (command.ExpiresAtUtc <= DateTimeOffset.UtcNow ||
+            command.TargetSessionId is not null && command.TargetSessionId != sessionId)
+            continue;
         var succeeded = false;
         string? result;
         try
@@ -125,17 +131,20 @@ while (!stoppingToken.IsCancellationRequested)
 
         using var ack = await http.PostAsJsonAsync(
             $"/api/hosts/public-web/commands/{command.Id}/ack",
-            new { leaseToken = command.LeaseToken, succeeded, result }, stoppingToken);
+            new { leaseToken = command.LeaseToken, sessionId, succeeded, result }, stoppingToken);
         ack.EnsureSuccessStatusCode();
     }
     await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
 }
 
 public sealed record HostCommand(string Id, string Action, DateTimeOffset CreatedAtUtc,
-    string Status, DateTimeOffset LeaseExpiresAtUtc, string LeaseToken);
+    string Status, DateTimeOffset LeaseExpiresAtUtc, string LeaseToken,
+    DateTimeOffset ExpiresAtUtc, string? TargetSessionId);
 ```
 
 `HandleCommandAsync` is host-specific: restrict actions to an allowlist and implement idempotent execution. This loop is an integration example, not a complete standalone application.
+
+Commands can be issued/redelivered only within 60 seconds of enqueueing. An already active lease may still be acknowledged until its lease deadline; this is not an execution timeout. Create a new `sessionId` once per client process startup and include it in heartbeat, command polling, and ACK. Stop/Restart from an earlier session are cancelled. Legacy clients without session IDs remain supported, but only receive TTL protection. On migration to schema v10, old unfinished commands expire immediately rather than being replayed.
 
 ### Additional endpoints
 
@@ -180,6 +189,7 @@ The detailed guides below are currently in Russian:
 
 - [Host integration](docs/инструкции/подключение-хоста.md)
 - [Client messages and command replies](docs/инструкции/сообщения-клиентов.md)
+- [Command validity and client sessions](docs/инструкции/срок-и-сеансы-команд.md)
 - [Local service shutdown and Shift-hold force stop](docs/инструкции/остановка-локальных-сервисов.md)
 - [Environment variables and secret references](docs/инструкции/переменные-окружения.md)
 - [Event period filter](docs/инструкции/фильтр-событий.md)

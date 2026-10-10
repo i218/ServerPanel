@@ -246,6 +246,20 @@
                         <TextBlock Text="{Binding LastAction}" Foreground="#71839C" FontSize="11" TextWrapping="Wrap"/>
                     </StackPanel>
                     <StackPanel Grid.Row="5" Margin="0,16,0,0" Spacing="8">
+                        <TextBlock Text="COMMAND HISTORY · LATEST 20" Classes="label"/>
+                        <ItemsControl ItemsSource="{Binding HostCommands}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:HostCommandItemViewModel">
+                                    <Border Background="#161D2C" CornerRadius="8" Padding="12" Margin="0,0,0,8">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="{Binding Status}" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding Expires}" FontSize="10" Foreground="#71839C"/>
+                                            <TextBlock Text="{Binding Result}" TextWrapping="Wrap" FontSize="11"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                         <TextBlock Text="HOST MESSAGES · LATEST 20" Classes="label"/>
                         <TextBlock Text="Messages are informational. Only the client decides how to handle commands." Foreground="#7F91AA" FontSize="11" TextWrapping="Wrap"/>
                         <ItemsControl ItemsSource="{Binding HostMessages}">

@@ -12,6 +12,8 @@ public sealed class HostRegistry
     private readonly IPanelStore? _store;
     private readonly TimeProvider _timeProvider;
     private readonly ConcurrentDictionary<(string Host, string Id), HostMessage> _messages = new();
+    private readonly object _commandGate = new();
+    public static readonly TimeSpan CommandLifetime = TimeSpan.FromSeconds(60);
 
     public event EventHandler<HostHeartbeatEventArgs>? HeartbeatRecorded;
     public event EventHandler? MessagesChanged;
@@ -61,17 +63,26 @@ public sealed class HostRegistry
 
     public HostSnapshot RecordHeartbeat(string id, HeartbeatRequest heartbeat)
     {
+        lock (_commandGate) return RecordHeartbeatCore(id, heartbeat);
+    }
+
+    private HostSnapshot RecordHeartbeatCore(string id, HeartbeatRequest heartbeat)
+    {
         if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("Host id is required.", nameof(id));
         if (string.IsNullOrWhiteSpace(heartbeat.Name)) throw new ArgumentException("Host name is required.", nameof(heartbeat));
+        var sessionId = NormalizeSession(heartbeat.SessionId);
+        if (GetHost(id.Trim())?.SessionId is not null && sessionId is null)
+            throw new ArgumentException("A session-aware host must keep supplying sessionId.");
 
         var snapshot = new HostSnapshot(id.Trim(), heartbeat.Name.Trim(),
             Normalized(heartbeat.Environment, "Production"), Normalized(heartbeat.Address, "—"),
             Clamped(heartbeat.CpuPercent, 0, 100), Math.Max(0, heartbeat.MemoryMb),
             Math.Max(0, heartbeat.RequestsPerMinute), Clamped(heartbeat.ErrorRatePercent, 0, 100),
             Math.Max(0, heartbeat.UptimeSeconds), Normalized(heartbeat.Version, "unknown"),
-            Normalized(heartbeat.Health, "Healthy"), _timeProvider.GetUtcNow(), NormalizedCategory(heartbeat.Category));
+            Normalized(heartbeat.Health, "Healthy"), _timeProvider.GetUtcNow(), NormalizedCategory(heartbeat.Category), sessionId);
         _store?.SaveHeartbeat(snapshot);
         _hosts[id.Trim()] = snapshot;
+        RefreshMemoryCommandSafety();
         HeartbeatRecorded?.Invoke(this, new HostHeartbeatEventArgs(snapshot));
         return snapshot;
     }
@@ -83,9 +94,18 @@ public sealed class HostRegistry
 
     public HostCommand EnqueueCommand(string hostId, string action)
     {
+        lock (_commandGate) return EnqueueCommandCore(hostId, action);
+    }
+
+    private HostCommand EnqueueCommandCore(string hostId, string action)
+    {
         if (!_hosts.ContainsKey(hostId)) throw new KeyNotFoundException($"Host '{hostId}' is not registered.");
         if (!AllowedActions.Contains(action)) throw new ArgumentException("Action must be start, stop, or restart.", nameof(action));
-        var command = new HostCommand(Guid.NewGuid().ToString("N"), action.ToLowerInvariant(), _timeProvider.GetUtcNow());
+        var now = _timeProvider.GetUtcNow();
+        var normalizedAction = action.ToLowerInvariant();
+        var command = new HostCommand(Guid.NewGuid().ToString("N"), normalizedAction, now,
+            ExpiresAtUtc: now + CommandLifetime,
+            TargetSessionId: normalizedAction is "stop" or "restart" ? GetHost(hostId)!.SessionId : null);
         if (_store is not null)
             _store.EnqueueCommand(hostId, command);
         else
@@ -96,10 +116,23 @@ public sealed class HostRegistry
         return command;
     }
 
-    public IReadOnlyList<HostCommand> LeaseCommands(string hostId, TimeSpan? leaseDuration = null)
+    public IReadOnlyList<HostCommand> LeaseCommands(string hostId, TimeSpan? leaseDuration = null, string? sessionId = null)
     {
+        lock (_commandGate) return LeaseCommandsCore(hostId, leaseDuration, sessionId);
+    }
+
+    private IReadOnlyList<HostCommand> LeaseCommandsCore(string hostId, TimeSpan? leaseDuration, string? sessionId)
+    {
+        sessionId = NormalizeSession(sessionId);
+        var duration = leaseDuration ?? TimeSpan.FromSeconds(30);
+        if (duration < TimeSpan.FromSeconds(5) || duration > TimeSpan.FromMinutes(10))
+            throw new ArgumentOutOfRangeException(nameof(leaseDuration));
         if (_store is not null)
-            return _store.LeaseCommands(hostId, leaseDuration ?? TimeSpan.FromSeconds(30));
+            return _store.LeaseCommands(hostId, duration, sessionId);
+
+        RefreshMemoryCommandSafety();
+        if (GetHost(hostId)?.SessionId != sessionId)
+            throw new InvalidOperationException("Current sessionId is required; send heartbeat before polling.");
 
         var now = _timeProvider.GetUtcNow();
         var result = new List<HostCommand>();
@@ -124,12 +157,20 @@ public sealed class HostRegistry
 
     public bool AcknowledgeCommand(string hostId, string commandId, CommandAcknowledgement acknowledgement)
     {
+        lock (_commandGate) return AcknowledgeCommandCore(hostId, commandId, acknowledgement);
+    }
+
+    private bool AcknowledgeCommandCore(string hostId, string commandId, CommandAcknowledgement acknowledgement)
+    {
+        acknowledgement = acknowledgement with { SessionId = NormalizeSession(acknowledgement.SessionId) };
         if (_store is not null)
         {
             var acknowledged = _store.AcknowledgeCommand(hostId, commandId, acknowledgement);
             if (acknowledged) MessagesChanged?.Invoke(this, EventArgs.Empty);
             return acknowledged;
         }
+        RefreshMemoryCommandSafety();
+        if (GetHost(hostId)?.SessionId != acknowledgement.SessionId) return false;
         if (!_commandHosts.TryGetValue(commandId, out var commandHost) ||
             !string.Equals(commandHost, hostId, StringComparison.OrdinalIgnoreCase))
             return false;
@@ -156,20 +197,63 @@ public sealed class HostRegistry
         return true;
     }
 
-    public IReadOnlyList<HostCommand> GetCommandHistory(string hostId, int limit = 100) =>
-        _store?.GetCommandHistory(hostId, Math.Clamp(limit, 1, 500)) ?? _commandHistory.Values
+    public IReadOnlyList<HostCommand> GetCommandHistory(string hostId, int limit = 100)
+    {
+        lock (_commandGate)
+        {
+            RefreshMemoryCommandSafety();
+            return _store?.GetCommandHistory(hostId, Math.Clamp(limit, 1, 500)) ?? _commandHistory.Values
             .Where(command => _commandHosts.TryGetValue(command.Id, out var commandHost) &&
                               string.Equals(commandHost, hostId, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(command => command.CreatedAtUtc).Take(Math.Clamp(limit, 1, 500)).ToArray();
+        }
+    }
+
+    private void RefreshMemoryCommandSafety()
+    {
+        if (_store is not null) return;
+        var now = _timeProvider.GetUtcNow();
+        foreach (var command in _commandHistory.Values.Where(command => command.Status is "Pending" or "Leased"))
+        {
+            var staleSession = command.Action is "stop" or "restart" &&
+                _commandHosts.TryGetValue(command.Id, out var hostId) && GetHost(hostId)?.SessionId != command.TargetSessionId;
+            var expired = command.ExpiresAtUtc <= now &&
+                (command.Status == "Pending" || command.LeaseExpiresAtUtc <= now);
+            if (!staleSession && !expired) continue;
+            _commandHistory[command.Id] = command with
+            {
+                Status = staleSession ? "Cancelled" : "Expired",
+                LeaseToken = null,
+                LeaseExpiresAtUtc = null,
+                AcknowledgedAtUtc = now,
+                Succeeded = false,
+                Result = staleSession ? "Host session changed" : "Command validity expired",
+            };
+        }
+    }
+
+    public static string? NormalizeSession(string? sessionId)
+    {
+        if (sessionId is null) return null;
+        if (!Guid.TryParseExact(sessionId, "N", out var session))
+            throw new ArgumentException("sessionId must be a GUID in N format (32 hexadecimal characters).");
+        return session.ToString("N");
+    }
 
     public IReadOnlyList<HostCommand> DequeueCommands(string hostId) => LeaseCommands(hostId);
 
     public IReadOnlyList<HeartbeatSample> GetHeartbeatHistory(string hostId, int limit = 120) =>
         _store?.GetHeartbeatHistory(hostId, Math.Clamp(limit, 1, 1000)) ?? Array.Empty<HeartbeatSample>();
 
-    public StorageInfo GetStorageInfo() =>
-        _store?.GetStorageInfo() ?? new StorageInfo("Memory", string.Empty, 0, 0,
+    public StorageInfo GetStorageInfo()
+    {
+        lock (_commandGate)
+        {
+            RefreshMemoryCommandSafety();
+            return _store?.GetStorageInfo() ?? new StorageInfo("Memory", string.Empty, 0, 0,
             _commandHistory.Values.Count(command => command.Status == "Pending"));
+        }
+    }
 
     public PanelSummary GetSummary(TimeSpan? onlineWindow = null)
     {

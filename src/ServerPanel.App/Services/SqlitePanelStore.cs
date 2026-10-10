@@ -7,7 +7,7 @@ namespace ServerPanel.App.Services;
 
 public sealed class SqlitePanelStore : IPanelStore
 {
-    private const int SchemaVersion = 9;
+    private const int SchemaVersion = 10;
     private readonly object _gate = new();
     private readonly string _connectionString;
     private readonly TimeProvider _timeProvider;
@@ -147,7 +147,7 @@ public sealed class SqlitePanelStore : IPanelStore
             command.CommandText = """
                 SELECT id, name, environment, address, cpu_percent, memory_mb,
                        requests_per_minute, error_rate_percent, uptime_seconds,
-                       version, health, last_seen_utc, category
+                       version, health, last_seen_utc, category, session_id
                 FROM hosts
                 ORDER BY name COLLATE NOCASE;
                 """;
@@ -172,10 +172,10 @@ public sealed class SqlitePanelStore : IPanelStore
                     INSERT INTO hosts (
                         id, name, environment, address, cpu_percent, memory_mb,
                         requests_per_minute, error_rate_percent, uptime_seconds,
-                        version, health, last_seen_utc, category)
+                        version, health, last_seen_utc, category, session_id)
                     VALUES (
                         $id, $name, $environment, $address, $cpu, $memory,
-                        $requests, $errors, $uptime, $version, $health, $recorded, $category)
+                        $requests, $errors, $uptime, $version, $health, $recorded, $category, $session)
                     ON CONFLICT(id) DO UPDATE SET
                         name = excluded.name,
                         environment = excluded.environment,
@@ -188,7 +188,8 @@ public sealed class SqlitePanelStore : IPanelStore
                         version = excluded.version,
                         health = excluded.health,
                         last_seen_utc = excluded.last_seen_utc,
-                        category = excluded.category;
+                        category = excluded.category,
+                        session_id = excluded.session_id;
                     """;
                 AddSnapshotParameters(upsert, snapshot);
                 upsert.ExecuteNonQuery();
@@ -207,6 +208,7 @@ public sealed class SqlitePanelStore : IPanelStore
                 history.ExecuteNonQuery();
             }
 
+            RefreshCommandSafety(connection, transaction);
             transaction.Commit();
 
             var now = _timeProvider.GetUtcNow();
@@ -225,18 +227,20 @@ public sealed class SqlitePanelStore : IPanelStore
             using var connection = OpenConnection();
             using var command = connection.CreateCommand();
             command.CommandText = """
-                INSERT INTO host_commands (id, host_id, action, created_at_utc)
-                VALUES ($id, $hostId, $action, $created);
+                INSERT INTO host_commands (id, host_id, action, created_at_utc, expires_at_utc, target_session_id)
+                VALUES ($id, $hostId, $action, $created, $expires, $session);
                 """;
             command.Parameters.AddWithValue("$id", hostCommand.Id);
             command.Parameters.AddWithValue("$hostId", hostId);
             command.Parameters.AddWithValue("$action", hostCommand.Action);
             command.Parameters.AddWithValue("$created", Format(hostCommand.CreatedAtUtc));
+            command.Parameters.AddWithValue("$expires", Format(hostCommand.ExpiresAtUtc ?? hostCommand.CreatedAtUtc + HostRegistry.CommandLifetime));
+            command.Parameters.AddWithValue("$session", (object?)hostCommand.TargetSessionId ?? DBNull.Value);
             command.ExecuteNonQuery();
         }
     }
 
-    public IReadOnlyList<HostCommand> LeaseCommands(string hostId, TimeSpan leaseDuration)
+    public IReadOnlyList<HostCommand> LeaseCommands(string hostId, TimeSpan leaseDuration, string? sessionId = null)
     {
         if (leaseDuration < TimeSpan.FromSeconds(5) || leaseDuration > TimeSpan.FromMinutes(10))
             throw new ArgumentOutOfRangeException(nameof(leaseDuration), "Lease duration must be between 5 seconds and 10 minutes.");
@@ -248,11 +252,17 @@ public sealed class SqlitePanelStore : IPanelStore
             var commands = new List<HostCommand>();
             var leasedCommands = new List<HostCommand>();
             var now = _timeProvider.GetUtcNow();
+            RefreshCommandSafety(connection, transaction);
+            if (GetHostSession(connection, transaction, hostId) != sessionId)
+            {
+                transaction.Commit();
+                throw new InvalidOperationException("Current sessionId is required; send heartbeat before polling.");
+            }
             using (var select = connection.CreateCommand())
             {
                 select.Transaction = transaction;
                 select.CommandText = """
-                    SELECT id, action, created_at_utc
+                    SELECT id, action, created_at_utc, expires_at_utc, target_session_id
                     FROM host_commands
                     WHERE host_id = $hostId
                       AND (status = 'Pending' OR (status = 'Leased' AND lease_expires_at_utc <= $now))
@@ -264,7 +274,8 @@ public sealed class SqlitePanelStore : IPanelStore
                 using var reader = select.ExecuteReader();
                 while (reader.Read())
                     commands.Add(new HostCommand(reader.GetString(0), reader.GetString(1), Parse(reader.GetString(2)),
-                        "Pending", LeaseExpiresAtUtc: now + leaseDuration, LeaseToken: Guid.NewGuid().ToString("N")));
+                        "Pending", LeaseExpiresAtUtc: now + leaseDuration, LeaseToken: Guid.NewGuid().ToString("N"),
+                        ExpiresAtUtc: Parse(reader.GetString(3)), TargetSessionId: reader.IsDBNull(4) ? null : reader.GetString(4)));
             }
 
             if (commands.Count > 0)
@@ -314,6 +325,12 @@ public sealed class SqlitePanelStore : IPanelStore
                   AND lease_token = $token AND lease_expires_at_utc > $now;
                 """;
             var now = _timeProvider.GetUtcNow();
+            RefreshCommandSafety(connection, transaction);
+            if (GetHostSession(connection, transaction, hostId) != acknowledgement.SessionId)
+            {
+                transaction.Commit();
+                return false;
+            }
             command.Parameters.AddWithValue("$status", acknowledgement.Succeeded ? "Acknowledged" : "Failed");
             command.Parameters.AddWithValue("$acknowledged", Format(now));
             command.Parameters.AddWithValue("$now", Format(now));
@@ -322,7 +339,11 @@ public sealed class SqlitePanelStore : IPanelStore
             command.Parameters.AddWithValue("$hostId", hostId);
             command.Parameters.AddWithValue("$id", commandId);
             command.Parameters.AddWithValue("$token", acknowledgement.LeaseToken);
-            if (command.ExecuteNonQuery() != 1) return false;
+            if (command.ExecuteNonQuery() != 1)
+            {
+                transaction.Commit();
+                return false;
+            }
             if (NormalizeResult(acknowledgement.Result) is { } result)
                 InsertHostMessage(connection, transaction,
                     new HostMessage("ack-" + commandId, hostId, result, now, commandId));
@@ -402,10 +423,11 @@ public sealed class SqlitePanelStore : IPanelStore
         lock (_gate)
         {
             using var connection = OpenConnection();
+            RefreshCommandSafety(connection);
             using var command = connection.CreateCommand();
             command.CommandText = """
                 SELECT id, action, created_at_utc, status, lease_expires_at_utc,
-                       acknowledged_at_utc, succeeded, result
+                       acknowledged_at_utc, succeeded, result, expires_at_utc, target_session_id
                 FROM host_commands WHERE host_id = $hostId
                 ORDER BY created_at_utc DESC, id DESC LIMIT $limit;
                 """;
@@ -418,7 +440,8 @@ public sealed class SqlitePanelStore : IPanelStore
                     reader.GetString(3), reader.IsDBNull(4) ? null : Parse(reader.GetString(4)), null,
                     reader.IsDBNull(5) ? null : Parse(reader.GetString(5)),
                     reader.IsDBNull(6) ? null : reader.GetInt32(6) != 0,
-                    reader.IsDBNull(7) ? null : reader.GetString(7)));
+                    reader.IsDBNull(7) ? null : reader.GetString(7),
+                    Parse(reader.GetString(8)), reader.IsDBNull(9) ? null : reader.GetString(9)));
             return commands;
         }
     }
@@ -586,6 +609,7 @@ public sealed class SqlitePanelStore : IPanelStore
         lock (_gate)
         {
             using var connection = OpenConnection();
+            RefreshCommandSafety(connection);
             using var command = connection.CreateCommand();
             command.CommandText = """
                 SELECT
@@ -646,7 +670,10 @@ public sealed class SqlitePanelStore : IPanelStore
                 MigrateV7ToV8(connection);
             if (version is >= 1 and <= 8)
                 MigrateV8ToV9(connection);
+            if (version is >= 1 and <= 9)
+                MigrateV9ToV10(connection);
 
+            RefreshCommandSafety(connection);
             PruneExpiredRecords(connection);
         }
     }
@@ -670,7 +697,8 @@ public sealed class SqlitePanelStore : IPanelStore
                 version TEXT NOT NULL,
                 health TEXT NOT NULL,
                 last_seen_utc TEXT NOT NULL,
-                category TEXT NOT NULL DEFAULT 'Other'
+                category TEXT NOT NULL DEFAULT 'Other',
+                session_id TEXT NULL
             );
 
             CREATE TABLE heartbeat_history (
@@ -695,7 +723,9 @@ public sealed class SqlitePanelStore : IPanelStore
                 lease_token TEXT NULL,
                 acknowledged_at_utc TEXT NULL,
                 succeeded INTEGER NULL,
-                result TEXT NULL
+                result TEXT NULL,
+                expires_at_utc TEXT NOT NULL,
+                target_session_id TEXT NULL
             );
 
             CREATE TABLE managed_services (
@@ -740,7 +770,7 @@ public sealed class SqlitePanelStore : IPanelStore
                 PRIMARY KEY(host_id, id)
             );
             CREATE INDEX ix_host_messages_created ON host_messages(created_at_utc DESC);
-            PRAGMA user_version = 9;
+            PRAGMA user_version = 10;
             """;
         command.ExecuteNonQuery();
         transaction.Commit();
@@ -754,6 +784,53 @@ public sealed class SqlitePanelStore : IPanelStore
         command.CommandText = "ALTER TABLE managed_services ADD COLUMN start_at_login INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=8;";
         command.ExecuteNonQuery();
         transaction.Commit();
+    }
+
+    private void MigrateV9ToV10(SqliteConnection connection)
+    {
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            ALTER TABLE hosts ADD COLUMN session_id TEXT NULL;
+            ALTER TABLE host_commands ADD COLUMN expires_at_utc TEXT NOT NULL DEFAULT '';
+            ALTER TABLE host_commands ADD COLUMN target_session_id TEXT NULL;
+            UPDATE host_commands SET expires_at_utc = $now;
+            UPDATE host_commands SET status='Expired', lease_token=NULL, lease_expires_at_utc=NULL,
+                acknowledged_at_utc=$now, succeeded=0, result='Legacy command expired during migration'
+                WHERE status IN ('Pending', 'Leased');
+            PRAGMA user_version = 10;
+            """;
+        command.Parameters.AddWithValue("$now", Format(_timeProvider.GetUtcNow()));
+        command.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
+    private static string? GetHostSession(SqliteConnection connection, SqliteTransaction? transaction, string hostId)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT session_id FROM hosts WHERE id=$hostId;";
+        command.Parameters.AddWithValue("$hostId", hostId);
+        return command.ExecuteScalar() as string;
+    }
+
+    private void RefreshCommandSafety(SqliteConnection connection, SqliteTransaction? transaction = null)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            UPDATE host_commands SET status='Cancelled', acknowledged_at_utc=$now, succeeded=0,
+                result='Host session changed', lease_token=NULL, lease_expires_at_utc=NULL
+                WHERE status IN ('Pending', 'Leased') AND action IN ('stop', 'restart')
+                  AND target_session_id IS NOT (SELECT session_id FROM hosts WHERE id=host_commands.host_id);
+            UPDATE host_commands SET status='Expired', acknowledged_at_utc=$now, succeeded=0,
+                result='Command validity expired', lease_token=NULL, lease_expires_at_utc=NULL
+                WHERE expires_at_utc <= $now
+                  AND (status='Pending' OR (status='Leased' AND lease_expires_at_utc <= $now));
+            """;
+        command.Parameters.AddWithValue("$now", Format(_timeProvider.GetUtcNow()));
+        command.ExecuteNonQuery();
     }
 
     private static void MigrateV8ToV9(SqliteConnection connection)
@@ -920,7 +997,8 @@ public sealed class SqlitePanelStore : IPanelStore
     private static HostSnapshot ReadHost(SqliteDataReader reader) => new(
         reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
         reader.GetDouble(4), reader.GetDouble(5), reader.GetDouble(6), reader.GetDouble(7),
-        reader.GetInt64(8), reader.GetString(9), reader.GetString(10), Parse(reader.GetString(11)), reader.GetString(12));
+        reader.GetInt64(8), reader.GetString(9), reader.GetString(10), Parse(reader.GetString(11)), reader.GetString(12),
+        reader.IsDBNull(13) ? null : reader.GetString(13));
 
     private static void AddSnapshotParameters(SqliteCommand command, HostSnapshot snapshot)
     {
@@ -930,6 +1008,7 @@ public sealed class SqlitePanelStore : IPanelStore
         command.Parameters.AddWithValue("$uptime", snapshot.UptimeSeconds);
         command.Parameters.AddWithValue("$version", snapshot.Version);
         command.Parameters.AddWithValue("$category", snapshot.Category);
+        command.Parameters.AddWithValue("$session", (object?)snapshot.SessionId ?? DBNull.Value);
         AddMetricParameters(command, snapshot);
     }
 

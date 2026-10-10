@@ -10,7 +10,7 @@ public interface IPanelStore : IDisposable
     IReadOnlyList<HostSnapshot> LoadHosts();
     void SaveHeartbeat(HostSnapshot snapshot);
     void EnqueueCommand(string hostId, HostCommand command);
-    IReadOnlyList<HostCommand> LeaseCommands(string hostId, TimeSpan leaseDuration);
+    IReadOnlyList<HostCommand> LeaseCommands(string hostId, TimeSpan leaseDuration, string? sessionId = null);
     bool AcknowledgeCommand(string hostId, string commandId, CommandAcknowledgement acknowledgement);
     IReadOnlyList<HostCommand> GetCommandHistory(string hostId, int limit);
     HostMessage SaveHostMessage(HostMessage message);

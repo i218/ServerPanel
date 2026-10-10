@@ -69,6 +69,7 @@ public sealed class DatabaseRecoveryTests
     [InlineData(6)]
     [InlineData(7)]
     [InlineData(8)]
+    [InlineData(9)]
     public void OlderSchemasMigrateWithoutLosingHostsAndCommands(int version)
     {
         var directory = CreateDirectory();
@@ -85,8 +86,13 @@ public sealed class DatabaseRecoveryTests
             {
                 connection.Open();
                 using var command = connection.CreateCommand();
-                command.CommandText = "DROP TABLE host_messages;";
+                command.CommandText = "ALTER TABLE hosts DROP COLUMN session_id; ALTER TABLE host_commands DROP COLUMN expires_at_utc; ALTER TABLE host_commands DROP COLUMN target_session_id;";
                 command.ExecuteNonQuery();
+                if (version <= 8)
+                {
+                    command.CommandText = "DROP TABLE host_messages;";
+                    command.ExecuteNonQuery();
+                }
                 if (version <= 7)
                 {
                     command.CommandText = "ALTER TABLE managed_services DROP COLUMN start_at_login;";
@@ -140,7 +146,8 @@ public sealed class DatabaseRecoveryTests
             Assert.Equal("Old host", Assert.Single(migrated.LoadHosts()).Name);
             Assert.Equal("Other", Assert.Single(migrated.LoadHosts()).Category);
             Assert.Single(migrated.GetHeartbeatHistory("old", 10));
-            Assert.Single(migrated.LeaseCommands("old", TimeSpan.FromSeconds(30)));
+            Assert.Empty(migrated.LeaseCommands("old", TimeSpan.FromSeconds(30)));
+            Assert.Equal("Expired", Assert.Single(migrated.GetCommandHistory("old", 10)).Status);
             Assert.Empty(migrated.LoadManagedServices());
             Assert.Single(Directory.GetFiles(Path.Combine(directory, "backups"), "*.db"));
         }

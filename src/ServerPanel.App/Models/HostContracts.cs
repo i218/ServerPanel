@@ -3,17 +3,20 @@ namespace ServerPanel.App.Models;
 public sealed record HeartbeatRequest(string Name, string? Environment = null, string? Address = null,
     double CpuPercent = 0, double MemoryMb = 0, double RequestsPerMinute = 0,
     double ErrorRatePercent = 0, long UptimeSeconds = 0, string? Version = null, string? Health = null,
-    string? Category = null);
+    string? Category = null, string? SessionId = null);
 
 public sealed record HostSnapshot(string Id, string Name, string Environment, string Address,
     double CpuPercent, double MemoryMb, double RequestsPerMinute, double ErrorRatePercent,
-    long UptimeSeconds, string Version, string Health, DateTimeOffset LastSeenUtc, string Category = "Other");
+    long UptimeSeconds, string Version, string Health, DateTimeOffset LastSeenUtc, string Category = "Other",
+    string? SessionId = null);
 
 public sealed record CommandRequest(string Action);
 public sealed record HostCommand(string Id, string Action, DateTimeOffset CreatedAtUtc,
     string Status = "Pending", DateTimeOffset? LeaseExpiresAtUtc = null, string? LeaseToken = null,
-    DateTimeOffset? AcknowledgedAtUtc = null, bool? Succeeded = null, string? Result = null);
-public sealed record CommandAcknowledgement(string LeaseToken, bool Succeeded, string? Result = null);
+    DateTimeOffset? AcknowledgedAtUtc = null, bool? Succeeded = null, string? Result = null,
+    DateTimeOffset? ExpiresAtUtc = null, string? TargetSessionId = null);
+public sealed record CommandAcknowledgement(string LeaseToken, bool Succeeded, string? Result = null,
+    string? SessionId = null);
 public sealed record HostMessageRequest(string Message, string? Id = null);
 public sealed record HostMessage(string Id, string HostId, string Message, DateTimeOffset CreatedAtUtc,
     string? CommandId = null);

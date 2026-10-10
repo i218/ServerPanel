@@ -65,14 +65,23 @@ public sealed class PanelApiServer : IAsyncDisposable
             catch (KeyNotFoundException e) { return Results.NotFound(new { error = e.Message }); }
             catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
         });
-        app.MapGet("/api/hosts/{id}/commands", (string id) => Results.Ok(_registry.LeaseCommands(id)));
+        app.MapGet("/api/hosts/{id}/commands", (string id, string? sessionId) =>
+        {
+            try { return Results.Ok(_registry.LeaseCommands(id, sessionId: sessionId)); }
+            catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
+            catch (InvalidOperationException e) { return Results.Conflict(new { error = e.Message }); }
+        });
         app.MapPost("/api/hosts/{id}/commands/{commandId}/ack", (string id, string commandId, CommandAcknowledgement? acknowledgement) =>
         {
             if (acknowledgement is null || string.IsNullOrWhiteSpace(acknowledgement.LeaseToken))
                 return Results.BadRequest(new { error = "A leaseToken is required." });
-            return _registry.AcknowledgeCommand(id, commandId, acknowledgement)
-                ? Results.NoContent()
-                : Results.Conflict(new { error = "Command lease is missing, expired, or already acknowledged." });
+            try
+            {
+                return _registry.AcknowledgeCommand(id, commandId, acknowledgement)
+                    ? Results.NoContent()
+                    : Results.Conflict(new { error = "Command lease is missing, expired, cancelled, already acknowledged, or sessionId does not match." });
+            }
+            catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
         });
         try
         {

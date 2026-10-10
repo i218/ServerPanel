@@ -97,6 +97,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public ObservableCollection<string> Categories { get; } = ["All categories"];
     public ObservableCollection<MetricBarViewModel> CpuHistory { get; } = [];
     public ObservableCollection<HostMessageItemViewModel> HostMessages { get; } = [];
+    public ObservableCollection<HostCommandItemViewModel> HostCommands { get; } = [];
     public ObservableCollection<HostMessageItemViewModel> AllHostMessages { get; } = [];
     [ObservableProperty] private string _latestHostMessage = "No host messages yet";
     [ObservableProperty] private string _historySummary = "No stored history";
@@ -196,9 +197,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     private void RefreshHostMessages()
     {
         HostMessages.Clear();
+        HostCommands.Clear();
         if (SelectedHost is { } selected)
+        {
+            foreach (var command in _registry.GetCommandHistory(selected.Id, 20))
+                HostCommands.Add(new HostCommandItemViewModel(command));
             foreach (var message in _registry.GetMessages(selected.Id, 20))
                 HostMessages.Add(new HostMessageItemViewModel(message, selected.Name));
+        }
         AllHostMessages.Clear();
         var period = GetEventPeriod();
         foreach (var message in _registry.GetMessages(limit: 500))
@@ -301,7 +307,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         try
         {
             _registry.EnqueueCommand(SelectedHost.Id, action);
-            LastAction = $"{action.ToUpperInvariant()} queued for {SelectedHost.Name}";
+            LastAction = $"{action.ToUpperInvariant()} queued for {SelectedHost.Name} (valid for 60s)";
+            RefreshHostMessages();
         }
         catch (Exception exception) { LastAction = exception.Message; }
     }
@@ -498,6 +505,13 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 }
 
 public sealed record MetricBarViewModel(double Height, double CpuPercent);
+
+public sealed class HostCommandItemViewModel(HostCommand command)
+{
+    public string Status { get; } = $"{command.Action.ToUpperInvariant()} · {command.Status}";
+    public string Expires { get; } = $"Valid until {command.ExpiresAtUtc?.ToLocalTime():HH:mm:ss}";
+    public string? Result { get; } = command.Result;
+}
 
 public sealed class HostMessageItemViewModel(HostMessage message, string hostName)
 {
