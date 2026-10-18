@@ -15,6 +15,8 @@ public interface IPanelStore : IDisposable
     IReadOnlyList<HostCommand> GetCommandHistory(string hostId, int limit);
     HostMessage SaveHostMessage(HostMessage message);
     IReadOnlyList<HostMessage> GetHostMessages(string? hostId, int limit);
+    void AppendOutput(string kind, string id, IReadOnlyList<OutputLineRequest> lines);
+    IReadOnlyList<OutputLine> GetOutput(string kind, string id, int limit = 500);
     IReadOnlyList<ManagedServiceProfile> LoadManagedServices();
     void SaveManagedService(ManagedServiceProfile service);
     void DeleteManagedService(string id);

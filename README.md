@@ -19,6 +19,7 @@ ServerPanel is intended for small services on one machine: bots, websites, backg
 - Hold Shift and the local Stop button for five seconds to force-terminate the selected process, with a countdown on the button. Releasing either cancels the countdown.
 - Per-profile environment variables and required references to Windows secret variables, without storing the resolved secrets in SQLite.
 - Rotated `stdout`/`stderr` logs, persistent process events, and quick access to the logs folder.
+- Status/Output tabs for the selected host or service, with the latest 500 output records per entry stored in SQLite. Local processes are captured automatically; connected clients can POST batches to `/api/hosts/{id}/output`.
 - Application categories and grouped host and local-service lists.
 - Bounded automatic restart after a local process crashes.
 - Optional HTTP health checks for local services.
@@ -154,6 +155,8 @@ Commands can be issued/redelivered only within 60 seconds of enqueueing. An alre
 | `GET` | `/api/hosts` | Snapshot of all hosts |
 | `GET` | `/api/summary` | Aggregated statistics |
 | `GET` | `/api/storage` | Persistent-storage status |
+| `POST` | `/api/hosts/{id}/output` | Receive 1–100 output lines (`lines`, plus `sessionId` for session-aware hosts) |
+| `GET` | `/api/hosts/{id}/output?limit=500` | Read the bounded latest output tail |
 | `POST` | `/api/hosts/{id}/messages` | Receive a client message (`message`, optional GUID `id`) |
 | `GET` | `/api/hosts/{id}/messages?limit=100` | Messages from one host |
 | `GET` | `/api/messages?limit=100` | Messages from all hosts |
@@ -188,6 +191,7 @@ The **Back up data** button creates a verified SQLite backup while the panel is 
 The detailed guides below are currently in Russian:
 
 - [Host integration](docs/инструкции/подключение-хоста.md)
+- [Status/Output tabs and latest logs](docs/инструкции/вывод-и-логи.md)
 - [Client messages and command replies](docs/инструкции/сообщения-клиентов.md)
 - [Command validity and client sessions](docs/инструкции/срок-и-сеансы-команд.md)
 - [Local service shutdown and Shift-hold force stop](docs/инструкции/остановка-локальных-сервисов.md)

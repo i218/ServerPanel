@@ -10,6 +10,10 @@ public sealed class ManagedServiceManager : IDisposable
     private const long MaxLogBytes = 5 * 1024 * 1024;
     private const int LogArchiveCount = 3;
     private readonly IPanelStore? _store;
+    private readonly LatestOutput _output;
+    public event EventHandler? OutputChanged;
+    public IReadOnlyList<OutputLine> GetOutput(string serviceId, int limit = LatestOutput.Capacity) =>
+        _output.Get("service", serviceId, limit);
     private readonly string? _logsRoot;
     private readonly ConcurrentDictionary<string, Process> _processes = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _lastExit = new(StringComparer.OrdinalIgnoreCase);
@@ -31,6 +35,7 @@ public sealed class ManagedServiceManager : IDisposable
     public ManagedServiceManager(IPanelStore? store)
     {
         _store = store;
+        _output = new LatestOutput(store);
         _lifetimeToken = _shutdown.Token;
         _logsRoot = store is null ? null : Path.Combine(Path.GetDirectoryName(store.DatabasePath)!, "logs");
     }
@@ -195,8 +200,8 @@ public sealed class ManagedServiceManager : IDisposable
         var logDirectory = GetLogDirectory(id);
         var standardOutputPath = Path.Combine(logDirectory, "stdout.log");
         var standardErrorPath = Path.Combine(logDirectory, "stderr.log");
-        process.OutputDataReceived += (_, eventArgs) => AppendLogLine(standardOutputPath, eventArgs.Data);
-        process.ErrorDataReceived += (_, eventArgs) => AppendLogLine(standardErrorPath, eventArgs.Data);
+        process.OutputDataReceived += (_, eventArgs) => CaptureOutput(id, "stdout", standardOutputPath, eventArgs.Data);
+        process.ErrorDataReceived += (_, eventArgs) => CaptureOutput(id, "stderr", standardErrorPath, eventArgs.Data);
         AppendLogLine(standardOutputPath, $"--- {DateTimeOffset.Now:O} starting {profile.Name} ---");
         AppendLogLine(standardErrorPath, $"--- {DateTimeOffset.Now:O} starting {profile.Name} ---");
         try
@@ -604,6 +609,19 @@ public sealed class ManagedServiceManager : IDisposable
         {
             Trace.WriteLine($"ServerPanel could not append process output: {exception}");
         }
+    }
+
+    private void CaptureOutput(string id, string stream, string path, string? line)
+    {
+        if (line is null) return;
+        AppendLogLine(path, line);
+        try
+        {
+            var bounded = line.Length <= LatestOutput.MaxTextLength ? line : line[..LatestOutput.MaxTextLength];
+            _output.Append("service", id, [new OutputLineRequest(bounded.Replace('\0', ' '), stream)]);
+            OutputChanged?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception exception) { Trace.WriteLine($"ServerPanel could not store latest output: {exception.GetType().Name}"); }
     }
 
     private static void RotateLogIfNeeded(string path)

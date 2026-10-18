@@ -17,7 +17,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     private int _heartbeatRefreshPending;
     [ObservableProperty] private string _localStopCaption = "Stop";
 
-    public ForceStopTarget? GetSelectedForceStopTarget() => IsServicesSection && SelectedManagedService is
+    public ForceStopTarget? GetSelectedForceStopTarget() => IsServicesSection && DetailsTabIndex == 0 && SelectedManagedService is
     { IsRunning: true, ProcessId: { } pid, ProcessStartedUtc: { } started } service
         ? new ForceStopTarget(service.Id, pid, started)
         : null;
@@ -34,6 +34,37 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public bool IsSettingsSection => SelectedSection == "Settings";
     public bool ShowHostDetails => IsHostsSection && HasSelectedHost;
     public bool ShowServiceDetails => IsServicesSection && HasSelectedManagedService;
+    public bool HasDetailsSelection => ShowHostDetails || ShowServiceDetails;
+    [ObservableProperty] private int _detailsTabIndex;
+    [ObservableProperty] private string _outputText = string.Empty;
+    [ObservableProperty] private string _outputSummary = "No captured output yet";
+    private int _outputRefreshPending;
+
+    [RelayCommand] private void OpenSelectedRecord() { DetailsTabIndex = 0; RefreshOutput(); }
+
+    partial void OnDetailsTabIndexChanged(int value) => RefreshOutput();
+
+    private void OnOutputChanged(object? sender, EventArgs args)
+    {
+        if (Interlocked.Exchange(ref _outputRefreshPending, 1) != 0) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            try { RefreshOutput(); }
+            finally { Volatile.Write(ref _outputRefreshPending, 0); }
+        });
+    }
+
+    private void RefreshOutput()
+    {
+        IReadOnlyList<OutputLine> lines = ShowHostDetails && SelectedHost is { } host
+            ? _registry.GetOutput(host.Id)
+            : ShowServiceDetails && SelectedManagedService is { } service
+                ? _managedServices.GetOutput(service.Id) : [];
+        OutputSummary = lines.Count == 0 ? "No captured output yet · client hosts must send output through the API"
+            : $"Latest {lines.Count} / {LatestOutput.Capacity} records · older output is overwritten";
+        var text = string.Join(Environment.NewLine, lines.Select(line => $"[{line.RecordedAtUtc.ToLocalTime():HH:mm:ss.fff}] [{line.Stream}] {line.Text}"));
+        if (OutputText != text) OutputText = text;
+    }
     public int ContentColumnSpan => IsEventsSection || IsSettingsSection ? 2 : 1;
     public string SectionTitle => SelectedSection switch
     {
@@ -55,8 +86,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     partial void OnSelectedSectionChanged(string value)
     {
         foreach (var property in new[] { nameof(IsHostsSection), nameof(IsServicesSection), nameof(IsEventsSection),
-                     nameof(IsSettingsSection), nameof(ShowHostDetails), nameof(ShowServiceDetails), nameof(ContentColumnSpan), nameof(SectionTitle) })
+                     nameof(IsSettingsSection), nameof(ShowHostDetails), nameof(ShowServiceDetails), nameof(HasDetailsSelection), nameof(ContentColumnSpan), nameof(SectionTitle) })
             OnPropertyChanged(property);
+        RefreshOutput();
     }
 
     [ObservableProperty] private HostItemViewModel? _selectedHost;
@@ -69,8 +101,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private string _apiStatus = "API starting";
     [ObservableProperty] private string _apiStatusColor = "#F6C85F";
     [ObservableProperty] private ManagedServiceItemViewModel? _selectedManagedService;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowHostDetails))] private bool _hasSelectedHost;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowServiceDetails))] private bool _hasSelectedManagedService;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowHostDetails)), NotifyPropertyChangedFor(nameof(HasDetailsSelection))] private bool _hasSelectedHost;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowServiceDetails)), NotifyPropertyChangedFor(nameof(HasDetailsSelection))] private bool _hasSelectedManagedService;
     [ObservableProperty] private string _managedServiceStatus = "Select a local service";
     [ObservableProperty] private string _managedServiceArguments = string.Empty;
     [ObservableProperty] private string _managedServiceWorkingDirectory = string.Empty;
@@ -119,6 +151,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         ApiAddress = apiAddress;
         RefreshFromRegistry();
         _registry.MessagesChanged += OnMessagesChanged;
+        _registry.OutputChanged += OnOutputChanged;
+        _managedServices.OutputChanged += OnOutputChanged;
         if (startStatusTimer)
         {
             _registry.HeartbeatRecorded += OnHeartbeatRecorded;
@@ -133,6 +167,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         _registry.HeartbeatRecorded -= OnHeartbeatRecorded;
         _registry.MessagesChanged -= OnMessagesChanged;
+        _registry.OutputChanged -= OnOutputChanged;
+        _managedServices.OutputChanged -= OnOutputChanged;
         _managedServices.StateChanged -= OnManagedServiceStateChanged;
         _statusTimer?.Stop();
     }
@@ -186,6 +222,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         RefreshAllManagedServiceEvents();
         RefreshCategories();
         RefreshHostMessages();
+        RefreshOutput();
     }
 
     private void OnMessagesChanged(object? sender, EventArgs args)
@@ -276,11 +313,13 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         RefreshManagedServiceEvents(value?.Id);
         if (value is not null && SelectedHost is not null)
             SelectedHost = null;
+        RefreshOutput();
     }
 
     partial void OnSelectedHostChanged(HostItemViewModel? value)
     {
         HasSelectedHost = value is not null;
+        RefreshOutput();
         RefreshHostMessages();
         if (value is not null && SelectedManagedService is not null)
             SelectedManagedService = null;

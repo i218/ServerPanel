@@ -13,6 +13,23 @@ public sealed class HostRegistry
     private readonly TimeProvider _timeProvider;
     private readonly ConcurrentDictionary<(string Host, string Id), HostMessage> _messages = new();
     private readonly object _commandGate = new();
+    private readonly LatestOutput _output;
+    public event EventHandler? OutputChanged;
+
+    public void RecordOutput(string hostId, OutputBatchRequest request)
+    {
+        lock (_commandGate)
+        {
+            var host = GetHost(hostId) ?? throw new KeyNotFoundException("Host is not registered.");
+            if (host.SessionId != NormalizeSession(request.SessionId))
+                throw new InvalidOperationException("Current sessionId is required for this host.");
+            _output.Append("host", host.Id, request.Lines);
+        }
+        OutputChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public IReadOnlyList<OutputLine> GetOutput(string hostId, int limit = LatestOutput.Capacity) =>
+        _output.Get("host", hostId, limit);
     public static readonly TimeSpan CommandLifetime = TimeSpan.FromSeconds(60);
 
     public event EventHandler<HostHeartbeatEventArgs>? HeartbeatRecorded;
@@ -50,6 +67,7 @@ public sealed class HostRegistry
     public HostRegistry(IPanelStore? store = null, TimeProvider? timeProvider = null)
     {
         _store = store;
+        _output = new LatestOutput(store);
         _timeProvider = timeProvider ?? TimeProvider.System;
         if (_store is null)
             return;

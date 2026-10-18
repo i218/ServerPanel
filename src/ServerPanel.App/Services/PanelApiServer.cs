@@ -41,6 +41,14 @@ public sealed class PanelApiServer : IAsyncDisposable
         app.MapGet("/api/summary", () => Results.Ok(_registry.GetSummary()));
         app.MapGet("/api/storage", () => Results.Ok(_registry.GetStorageInfo()));
         app.MapGet("/api/messages", (int? limit) => Results.Ok(_registry.GetMessages(limit: limit ?? 100)));
+        app.MapGet("/api/hosts/{id}/output", (string id, int? limit) => Results.Ok(_registry.GetOutput(id, limit ?? 500)));
+        app.MapPost("/api/hosts/{id}/output", (string id, OutputBatchRequest request) =>
+        {
+            try { _registry.RecordOutput(id, request); return Results.NoContent(); }
+            catch (KeyNotFoundException e) { return Results.NotFound(new { error = e.Message }); }
+            catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
+            catch (InvalidOperationException e) { return Results.Conflict(new { error = e.Message }); }
+        });
         app.MapGet("/api/hosts/{id}/messages", (string id, int? limit) =>
             Results.Ok(_registry.GetMessages(id, limit ?? 100)));
         app.MapPost("/api/hosts/{id}/messages", (string id, HostMessageRequest request) =>

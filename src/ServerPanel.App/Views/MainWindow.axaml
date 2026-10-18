@@ -105,7 +105,7 @@
             <Border Classes="card" Padding="12" Grid.ColumnSpan="{Binding ContentColumnSpan}">
                 <Grid RowDefinitions="Auto,Auto,*">
                     <Grid Margin="8,4,8,14" ColumnDefinitions="*,Auto">
-                        <StackPanel><TextBlock Text="{Binding SectionTitle}" FontSize="16" FontWeight="SemiBold"/></StackPanel>
+                        <StackPanel><TextBlock Text="{Binding SectionTitle}" FontSize="16" FontWeight="SemiBold"/><Button Content="Open selected →" Command="{Binding OpenSelectedRecordCommand}" IsVisible="{Binding HasDetailsSelection}" Margin="0,6,0,0"/></StackPanel>
                         <Border Grid.Column="1" CornerRadius="12" Padding="9,4" Background="#172536" VerticalAlignment="Center"><TextBlock Text="LIVE" Foreground="#56D69A" FontSize="11" FontWeight="SemiBold"/></Border>
                     </Grid>
                     <Grid Grid.Row="1" ColumnDefinitions="*,180" ColumnSpacing="8" Margin="4,0,4,10" IsVisible="{Binding !IsSettingsSection}">
@@ -211,6 +211,9 @@
             </Border>
 
             <Grid Grid.Column="1">
+            <TabControl SelectedIndex="{Binding DetailsTabIndex, Mode=TwoWay}" IsVisible="{Binding HasDetailsSelection}">
+            <TabItem Header="Status">
+            <Grid>
             <Border Classes="card" IsVisible="{Binding ShowHostDetails}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
@@ -355,6 +358,21 @@
                 </Grid>
                 </ScrollViewer>
             </Border>
+            </Grid>
+            </TabItem>
+            <TabItem Header="Output">
+                <Border Classes="card">
+                    <Grid RowDefinitions="Auto,*" RowSpacing="12">
+                        <StackPanel Spacing="5">
+                            <TextBlock Text="LATEST OUTPUT" Classes="label"/>
+                            <TextBlock Text="{Binding OutputSummary}" Foreground="#71839C" FontSize="11" TextWrapping="Wrap"/>
+                            <TextBlock Text="Output is plain text and may contain secrets printed by the application. No commands are executed from this tab." Foreground="#71839C" FontSize="10" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <TextBox Grid.Row="1" Text="{Binding OutputText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="Consolas,monospace" FontSize="12" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
+                    </Grid>
+                </Border>
+            </TabItem>
+            </TabControl>
             </Grid>
         </Grid>
     </Grid>

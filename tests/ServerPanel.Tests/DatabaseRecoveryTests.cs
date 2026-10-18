@@ -70,6 +70,7 @@ public sealed class DatabaseRecoveryTests
     [InlineData(7)]
     [InlineData(8)]
     [InlineData(9)]
+    [InlineData(10)]
     public void OlderSchemasMigrateWithoutLosingHostsAndCommands(int version)
     {
         var directory = CreateDirectory();
@@ -86,8 +87,13 @@ public sealed class DatabaseRecoveryTests
             {
                 connection.Open();
                 using var command = connection.CreateCommand();
-                command.CommandText = "ALTER TABLE hosts DROP COLUMN session_id; ALTER TABLE host_commands DROP COLUMN expires_at_utc; ALTER TABLE host_commands DROP COLUMN target_session_id;";
+                command.CommandText = "DROP TABLE latest_output;";
                 command.ExecuteNonQuery();
+                if (version <= 9)
+                {
+                    command.CommandText = "ALTER TABLE hosts DROP COLUMN session_id; ALTER TABLE host_commands DROP COLUMN expires_at_utc; ALTER TABLE host_commands DROP COLUMN target_session_id;";
+                    command.ExecuteNonQuery();
+                }
                 if (version <= 8)
                 {
                     command.CommandText = "DROP TABLE host_messages;";
@@ -146,8 +152,12 @@ public sealed class DatabaseRecoveryTests
             Assert.Equal("Old host", Assert.Single(migrated.LoadHosts()).Name);
             Assert.Equal("Other", Assert.Single(migrated.LoadHosts()).Category);
             Assert.Single(migrated.GetHeartbeatHistory("old", 10));
-            Assert.Empty(migrated.LeaseCommands("old", TimeSpan.FromSeconds(30)));
-            Assert.Equal("Expired", Assert.Single(migrated.GetCommandHistory("old", 10)).Status);
+            if (version <= 9)
+            {
+                Assert.Empty(migrated.LeaseCommands("old", TimeSpan.FromSeconds(30)));
+                Assert.Equal("Expired", Assert.Single(migrated.GetCommandHistory("old", 10)).Status);
+            }
+            else Assert.Single(migrated.LeaseCommands("old", TimeSpan.FromSeconds(30)));
             Assert.Empty(migrated.LoadManagedServices());
             Assert.Single(Directory.GetFiles(Path.Combine(directory, "backups"), "*.db"));
         }

@@ -18,6 +18,9 @@ public sealed record HostCommand(string Id, string Action, DateTimeOffset Create
 public sealed record CommandAcknowledgement(string LeaseToken, bool Succeeded, string? Result = null,
     string? SessionId = null);
 public sealed record HostMessageRequest(string Message, string? Id = null);
+public sealed record OutputLineRequest(string Text, string Stream = "stdout");
+public sealed record OutputBatchRequest(IReadOnlyList<OutputLineRequest> Lines, string? SessionId = null);
+public sealed record OutputLine(long Sequence, string Stream, string Text, DateTimeOffset RecordedAtUtc);
 public sealed record HostMessage(string Id, string HostId, string Message, DateTimeOffset CreatedAtUtc,
     string? CommandId = null);
 public sealed record ManagedServiceProfile(string Id, string Name, string ExecutablePath,

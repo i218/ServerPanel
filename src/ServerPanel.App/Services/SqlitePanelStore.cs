@@ -7,7 +7,7 @@ namespace ServerPanel.App.Services;
 
 public sealed class SqlitePanelStore : IPanelStore
 {
-    private const int SchemaVersion = 10;
+    private const int SchemaVersion = 11;
     private readonly object _gate = new();
     private readonly string _connectionString;
     private readonly TimeProvider _timeProvider;
@@ -377,6 +377,64 @@ public sealed class SqlitePanelStore : IPanelStore
         }
     }
 
+    public void AppendOutput(string kind, string id, IReadOnlyList<OutputLineRequest> lines)
+    {
+        if (kind is not ("host" or "service")) throw new ArgumentException("Unknown output kind.");
+        var valid = LatestOutput.Validate(lines);
+        lock (_gate)
+        {
+            using var connection = OpenConnection();
+            using var transaction = connection.BeginTransaction();
+            using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = "INSERT INTO latest_output(kind, owner_id, stream, text, recorded_at_utc) VALUES($kind,$id,$stream,$text,$now);";
+            insert.Parameters.AddWithValue("$kind", kind);
+            insert.Parameters.AddWithValue("$id", id);
+            var stream = insert.Parameters.Add("$stream", SqliteType.Text);
+            var text = insert.Parameters.Add("$text", SqliteType.Text);
+            insert.Parameters.AddWithValue("$now", Format(_timeProvider.GetUtcNow()));
+            foreach (var line in valid)
+            {
+                stream.Value = line.Stream;
+                text.Value = line.Text;
+                insert.ExecuteNonQuery();
+            }
+            using var trim = connection.CreateCommand();
+            trim.Transaction = transaction;
+            trim.CommandText = """
+                DELETE FROM latest_output WHERE kind=$kind AND owner_id=$id AND sequence < COALESCE(
+                    (SELECT sequence FROM latest_output WHERE kind=$kind AND owner_id=$id
+                     ORDER BY sequence DESC LIMIT 1 OFFSET 499), 0);
+                """;
+            trim.Parameters.AddWithValue("$kind", kind);
+            trim.Parameters.AddWithValue("$id", id);
+            trim.ExecuteNonQuery();
+            transaction.Commit();
+        }
+    }
+
+    public IReadOnlyList<OutputLine> GetOutput(string kind, string id, int limit = LatestOutput.Capacity)
+    {
+        lock (_gate)
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT sequence, stream, text, recorded_at_utc FROM
+                    (SELECT sequence, stream, text, recorded_at_utc FROM latest_output
+                     WHERE kind=$kind AND owner_id=$id ORDER BY sequence DESC LIMIT $limit)
+                ORDER BY sequence;
+                """;
+            command.Parameters.AddWithValue("$kind", kind);
+            command.Parameters.AddWithValue("$id", id);
+            command.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, LatestOutput.Capacity));
+            using var reader = command.ExecuteReader();
+            var result = new List<OutputLine>();
+            while (reader.Read()) result.Add(new OutputLine(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), Parse(reader.GetString(3))));
+            return result;
+        }
+    }
+
     private static void InsertHostMessage(SqliteConnection connection, SqliteTransaction transaction, HostMessage message)
     {
         using var insert = connection.CreateCommand();
@@ -672,6 +730,8 @@ public sealed class SqlitePanelStore : IPanelStore
                 MigrateV8ToV9(connection);
             if (version is >= 1 and <= 9)
                 MigrateV9ToV10(connection);
+            if (version is >= 1 and <= 10)
+                CreateOutputSchema(connection);
 
             RefreshCommandSafety(connection);
             PruneExpiredRecords(connection);
@@ -770,7 +830,16 @@ public sealed class SqlitePanelStore : IPanelStore
                 PRIMARY KEY(host_id, id)
             );
             CREATE INDEX ix_host_messages_created ON host_messages(created_at_utc DESC);
-            PRAGMA user_version = 10;
+            CREATE TABLE latest_output (
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                owner_id TEXT NOT NULL COLLATE NOCASE,
+                stream TEXT NOT NULL,
+                text TEXT NOT NULL,
+                recorded_at_utc TEXT NOT NULL
+            );
+            CREATE INDEX ix_latest_output_owner ON latest_output(kind, owner_id, sequence DESC);
+            PRAGMA user_version = 11;
             """;
         command.ExecuteNonQuery();
         transaction.Commit();
@@ -782,6 +851,27 @@ public sealed class SqlitePanelStore : IPanelStore
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "ALTER TABLE managed_services ADD COLUMN start_at_login INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=8;";
+        command.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
+    private static void CreateOutputSchema(SqliteConnection connection)
+    {
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            CREATE TABLE latest_output (
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                owner_id TEXT NOT NULL COLLATE NOCASE,
+                stream TEXT NOT NULL,
+                text TEXT NOT NULL,
+                recorded_at_utc TEXT NOT NULL
+            );
+            CREATE INDEX ix_latest_output_owner ON latest_output(kind, owner_id, sequence DESC);
+            PRAGMA user_version = 11;
+            """;
         command.ExecuteNonQuery();
         transaction.Commit();
     }
