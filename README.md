@@ -29,6 +29,7 @@ ServerPanel is intended for small services on one machine: bots, websites, backg
 - Explicit, disabled-by-default Windows login startup settings for the panel and selected services.
 - Windows notifications for local process exits and degraded HTTP health checks.
 - Event-driven GUI refresh after every heartbeat, plus automatic time-based status updates. No manual refresh button is needed.
+- Background database/process snapshots keep refresh work off the input/tray thread. Bursts are coalesced with a 250 ms pause between reads; hidden windows pause GUI refresh while API, output capture, recovery, and health monitoring continue.
 - SQLite persistence for the latest host states, metric history, and undelivered commands.
 
 ## Run

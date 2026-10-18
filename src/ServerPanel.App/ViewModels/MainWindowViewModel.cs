@@ -14,7 +14,13 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     private readonly TimeProvider _timeProvider;
     private readonly WindowsLoginStartup? _loginStartup;
     private readonly DispatcherTimer? _statusTimer;
-    private int _heartbeatRefreshPending;
+    private readonly BackgroundRefresh<PanelUiSnapshot>? _backgroundRefresh;
+    private PanelUiSnapshot? _snapshot;
+    private bool _applyingSnapshot;
+    public bool IsApplyingSnapshot => _applyingSnapshot;
+    private string? _snapshotEditorServiceId;
+    private string? _pendingServiceId;
+    private int _fullSnapshotRequested;
     [ObservableProperty] private string _localStopCaption = "Stop";
 
     public ForceStopTarget? GetSelectedForceStopTarget() => IsServicesSection && DetailsTabIndex == 0 && SelectedManagedService is
@@ -39,13 +45,23 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private string _outputText = string.Empty;
     [ObservableProperty] private string _outputSummary = "No captured output yet";
     private int _outputRefreshPending;
+    private int _outputTabVisible;
 
     [RelayCommand] private void OpenSelectedRecord() { DetailsTabIndex = 0; RefreshOutput(); }
 
-    partial void OnDetailsTabIndexChanged(int value) => RefreshOutput();
+    partial void OnDetailsTabIndexChanged(int value)
+    {
+        Volatile.Write(ref _outputTabVisible, value == 1 ? 1 : 0);
+        RefreshOutput();
+    }
 
     private void OnOutputChanged(object? sender, EventArgs args)
     {
+        if (_backgroundRefresh is not null)
+        {
+            if (Volatile.Read(ref _outputTabVisible) == 1) _backgroundRefresh.Request();
+            return;
+        }
         if (Interlocked.Exchange(ref _outputRefreshPending, 1) != 0) return;
         Dispatcher.UIThread.Post(() =>
         {
@@ -56,14 +72,81 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void RefreshOutput()
     {
+        RequestSnapshot();
+        if (_backgroundRefresh is not null)
+        {
+            var matches = _snapshot?.Query is { } query && query.ReadOutput && DetailsTabIndex == 1 &&
+                (ShowHostDetails && query.HostId == SelectedHost?.Id || ShowServiceDetails && query.ServiceId == SelectedManagedService?.Id);
+            ApplyOutput(matches ? _snapshot!.Output : []);
+            return;
+        }
         IReadOnlyList<OutputLine> lines = ShowHostDetails && SelectedHost is { } host
             ? _registry.GetOutput(host.Id)
             : ShowServiceDetails && SelectedManagedService is { } service
                 ? _managedServices.GetOutput(service.Id) : [];
+        ApplyOutput(lines);
+    }
+
+    private void ApplyOutput(IReadOnlyList<OutputLine> lines)
+    {
         OutputSummary = lines.Count == 0 ? "No captured output yet · client hosts must send output through the API"
             : $"Latest {lines.Count} / {LatestOutput.Capacity} records · older output is overwritten";
         var text = string.Join(Environment.NewLine, lines.Select(line => $"[{line.RecordedAtUtc.ToLocalTime():HH:mm:ss.fff}] [{line.Stream}] {line.Text}"));
         if (OutputText != text) OutputText = text;
+    }
+
+    public void SetWindowVisible(bool visible)
+    {
+        if (visible) Interlocked.Exchange(ref _fullSnapshotRequested, 1);
+        _backgroundRefresh?.SetEnabled(visible);
+    }
+
+    private void RequestSnapshot()
+    {
+        if (!_applyingSnapshot) RequestDataSnapshot();
+    }
+
+    private void RequestDataSnapshot()
+    {
+        Interlocked.Exchange(ref _fullSnapshotRequested, 1);
+        _backgroundRefresh?.Request();
+    }
+
+    private PanelUiQuery CaptureQuery()
+    {
+        var period = GetEventPeriod();
+        return new PanelUiQuery(ShowHostDetails ? SelectedHost?.Id : null,
+            ShowServiceDetails ? SelectedManagedService?.Id : null, DetailsTabIndex == 1, period.From, period.To,
+            Interlocked.Exchange(ref _fullSnapshotRequested, 0) == 0 && _snapshot is not null);
+    }
+
+    private IReadOnlyList<ManagedServiceSnapshot> ReadServices() => _backgroundRefresh is null
+        ? _managedServices.GetServices() : _snapshot?.Services ?? [];
+
+    private async Task<PanelUiSnapshot> LoadSnapshotAsync(CancellationToken cancellation)
+    {
+        var request = await Dispatcher.UIThread.InvokeAsync(() => (Query: CaptureQuery(), Previous: _snapshot), DispatcherPriority.Background, cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        return await Task.Run(() => PanelUiSnapshot.Read(_registry, _managedServices, request.Query, request.Previous), cancellation).ConfigureAwait(false);
+    }
+
+    private void ApplySnapshot(PanelUiSnapshot snapshot)
+    {
+        _snapshot = snapshot;
+        _snapshotEditorServiceId = SelectedManagedService?.Id;
+        _applyingSnapshot = true;
+        try
+        {
+            if (snapshot.Query.OutputOnly) { RefreshOutput(); return; }
+            RefreshFromRegistry();
+            if (_pendingServiceId is { } id && ManagedServices.FirstOrDefault(service => service.Id == id) is { } added)
+            {
+                _pendingServiceId = null;
+                SelectedManagedService = added;
+                RequestDataSnapshot();
+            }
+        }
+        finally { _applyingSnapshot = false; _snapshotEditorServiceId = null; }
     }
     public int ContentColumnSpan => IsEventsSection || IsSettingsSection ? 2 : 1;
     public string SectionTitle => SelectedSection switch
@@ -149,6 +232,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         try { _panelStartAtLogin = _loginStartup?.IsEnabled ?? false; }
         catch (Exception exception) { LastAction = $"Windows startup status unavailable: {exception.GetType().Name}"; }
         ApiAddress = apiAddress;
+        if (startStatusTimer)
+            _backgroundRefresh = new BackgroundRefresh<PanelUiSnapshot>(LoadSnapshotAsync,
+                async action => { await Dispatcher.UIThread.InvokeAsync(action, DispatcherPriority.Background); },
+                ApplySnapshot, exception => LastAction = $"Refresh delayed: {exception.GetType().Name}");
         RefreshFromRegistry();
         _registry.MessagesChanged += OnMessagesChanged;
         _registry.OutputChanged += OnOutputChanged;
@@ -158,7 +245,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             _registry.HeartbeatRecorded += OnHeartbeatRecorded;
             _managedServices.StateChanged += OnManagedServiceStateChanged;
             _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-            _statusTimer.Tick += (_, _) => RefreshFromRegistry();
+            _statusTimer.Tick += (_, _) => RequestDataSnapshot();
             _statusTimer.Start();
         }
     }
@@ -171,6 +258,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _managedServices.OutputChanged -= OnOutputChanged;
         _managedServices.StateChanged -= OnManagedServiceStateChanged;
         _statusTimer?.Stop();
+        _backgroundRefresh?.Dispose();
     }
 
     public void SetApiState(string status, bool isHealthy)
@@ -189,14 +277,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void OnHeartbeatRecorded(object? sender, HostHeartbeatEventArgs eventArgs)
     {
-        if (Interlocked.Exchange(ref _heartbeatRefreshPending, 1) != 0)
-            return;
-
-        Dispatcher.UIThread.Post(() =>
-        {
-            try { RefreshFromRegistry(); }
-            finally { Volatile.Write(ref _heartbeatRefreshPending, 0); }
-        });
+        RequestDataSnapshot();
     }
 
     private void RefreshFromRegistry()
@@ -216,8 +297,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         OnlineHosts = summary.OnlineHosts;
         RequestRate = $"{summary.RequestsPerMinute:N0} / min";
         AverageCpu = $"{summary.AverageCpuPercent:N0}%";
-        var storage = _registry.GetStorageInfo();
-        StorageStatus = $"{storage.StoredHeartbeatSamples:N0} samples · {storage.PendingCommands:N0} queued";
+        var storage = _backgroundRefresh is null ? _registry.GetStorageInfo() : _snapshot?.Storage;
+        if (storage is not null) StorageStatus = $"{storage.StoredHeartbeatSamples:N0} samples · {storage.PendingCommands:N0} queued";
         RefreshManagedServices();
         RefreshAllManagedServiceEvents();
         RefreshCategories();
@@ -227,6 +308,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void OnMessagesChanged(object? sender, EventArgs args)
     {
+        if (_backgroundRefresh is not null) { RequestDataSnapshot(); return; }
         if (Dispatcher.UIThread.CheckAccess()) RefreshHostMessages();
         else Dispatcher.UIThread.Post(RefreshHostMessages);
     }
@@ -237,14 +319,17 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         HostCommands.Clear();
         if (SelectedHost is { } selected)
         {
-            foreach (var command in _registry.GetCommandHistory(selected.Id, 20))
+            foreach (var command in _backgroundRefresh is null ? _registry.GetCommandHistory(selected.Id, 20)
+                         : _snapshot?.Query.HostId == selected.Id ? _snapshot.Commands : [])
                 HostCommands.Add(new HostCommandItemViewModel(command));
-            foreach (var message in _registry.GetMessages(selected.Id, 20))
+            foreach (var message in _backgroundRefresh is null ? _registry.GetMessages(selected.Id, 20)
+                         : _snapshot?.Query.HostId == selected.Id ? _snapshot.SelectedMessages : [])
                 HostMessages.Add(new HostMessageItemViewModel(message, selected.Name));
         }
         AllHostMessages.Clear();
         var period = GetEventPeriod();
-        foreach (var message in _registry.GetMessages(limit: 500))
+        var messages = _backgroundRefresh is null ? _registry.GetMessages(limit: 500) : _snapshot?.Messages ?? [];
+        foreach (var message in messages)
         {
             var host = _registry.GetHost(message.HostId);
             if (host is null || !MatchesFilter(host) ||
@@ -253,7 +338,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             AllHostMessages.Add(new HostMessageItemViewModel(message, host.Name));
             if (AllHostMessages.Count >= 100) break;
         }
-        var latest = _registry.GetMessages(limit: 1).FirstOrDefault();
+        var latest = messages.FirstOrDefault();
         LatestHostMessage = latest is null ? "No host messages yet"
             : $"{_registry.GetHost(latest.HostId)?.Name ?? latest.HostId}: {latest.Message}";
     }
@@ -265,7 +350,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         var selectedId = SelectedManagedService?.Id;
         ManagedServices.Clear();
         string? previousCategory = null;
-        foreach (var service in _managedServices.GetServices().Where(service => MatchesFilter(service.Profile)))
+        foreach (var service in ReadServices().Where(service => MatchesFilter(service.Profile)))
         {
             ManagedServices.Add(new ManagedServiceItemViewModel(service,
                 !string.Equals(previousCategory, service.Profile.Category, StringComparison.OrdinalIgnoreCase)));
@@ -275,13 +360,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             SelectedManagedService = ManagedServices.FirstOrDefault(service => service.Id == selectedId);
     }
 
-    private void OnManagedServiceStateChanged(object? sender, EventArgs eventArgs) =>
-        Dispatcher.UIThread.Post(() =>
-        {
-            RefreshManagedServices();
-            RefreshAllManagedServiceEvents();
-            RefreshCategories();
-        });
+    private void OnManagedServiceStateChanged(object? sender, EventArgs eventArgs) => RequestDataSnapshot();
 
     partial void OnApplicationSearchChanged(string value)
     {
@@ -299,17 +378,21 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         ManagedServiceStatus = value is null
             ? "Select a local service"
             : value.IsRunning ? $"{value.Status} · PID {value.ProcessId} · {value.Uptime}" : value.LastExit ?? "Stopped";
-        ManagedServiceArguments = value?.Arguments ?? string.Empty;
-        ManagedServiceWorkingDirectory = value?.WorkingDirectory ?? string.Empty;
-        ManagedServiceCategory = value?.Category ?? "Other";
-        ManagedServiceAutoRestart = value?.AutoRestart ?? false;
-        ManagedServiceStartAtLogin = value?.StartAtLogin ?? false;
-        ManagedServiceMaxRestartAttempts = value?.MaxRestartAttempts ?? 3;
-        ManagedServiceHealthCheckUrl = value?.HealthCheckUrl ?? string.Empty;
-        ManagedServiceForceStop = value?.ForceStop ?? false;
-        ManagedServiceStopTimeoutSeconds = value?.StopTimeoutSeconds ?? 3;
-        ManagedServiceEnvironment = ServiceEnvironment.Format(value?.EnvironmentVariables, false);
-        ManagedServiceSecretReferences = ServiceEnvironment.Format(value?.EnvironmentVariables, true);
+        if (!(_applyingSnapshot && _snapshotEditorServiceId is not null &&
+              (value is null || value.Id == _snapshotEditorServiceId)))
+        {
+            ManagedServiceArguments = value?.Arguments ?? string.Empty;
+            ManagedServiceWorkingDirectory = value?.WorkingDirectory ?? string.Empty;
+            ManagedServiceCategory = value?.Category ?? "Other";
+            ManagedServiceAutoRestart = value?.AutoRestart ?? false;
+            ManagedServiceStartAtLogin = value?.StartAtLogin ?? false;
+            ManagedServiceMaxRestartAttempts = value?.MaxRestartAttempts ?? 3;
+            ManagedServiceHealthCheckUrl = value?.HealthCheckUrl ?? string.Empty;
+            ManagedServiceForceStop = value?.ForceStop ?? false;
+            ManagedServiceStopTimeoutSeconds = value?.StopTimeoutSeconds ?? 3;
+            ManagedServiceEnvironment = ServiceEnvironment.Format(value?.EnvironmentVariables, false);
+            ManagedServiceSecretReferences = ServiceEnvironment.Format(value?.EnvironmentVariables, true);
+        }
         RefreshManagedServiceEvents(value?.Id);
         if (value is not null && SelectedHost is not null)
             SelectedHost = null;
@@ -330,7 +413,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        var history = _registry.GetHeartbeatHistory(value.Id, 36);
+        var history = _backgroundRefresh is null ? _registry.GetHeartbeatHistory(value.Id, 36)
+            : _snapshot?.Query.HostId == value.Id ? _snapshot.History : [];
         foreach (var sample in history)
             CpuHistory.Add(new MetricBarViewModel(Math.Max(2, sample.CpuPercent * 0.44), sample.CpuPercent));
 
@@ -339,30 +423,33 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             : $"{history.Count} samples · {history[0].RecordedAtUtc.ToLocalTime():HH:mm:ss}–{history[^1].RecordedAtUtc.ToLocalTime():HH:mm:ss}";
     }
 
-    [RelayCommand]
-    private void SendCommand(string action)
+    private async Task SendCommand(string action)
     {
         if (SelectedHost is null) { LastAction = "Select a host first"; return; }
+        var host = SelectedHost;
         try
         {
-            _registry.EnqueueCommand(SelectedHost.Id, action);
-            LastAction = $"{action.ToUpperInvariant()} queued for {SelectedHost.Name} (valid for 60s)";
+            await Task.Run(() => _registry.EnqueueCommand(host.Id, action));
+            LastAction = $"{action.ToUpperInvariant()} queued for {host.Name} (valid for 60s)";
             RefreshHostMessages();
+            RequestSnapshot();
         }
         catch (Exception exception) { LastAction = exception.Message; }
     }
 
-    [RelayCommand] private void StartHost() => SendCommand("start");
-    [RelayCommand] private void StopHost() => SendCommand("stop");
-    [RelayCommand] private void RestartHost() => SendCommand("restart");
+    [RelayCommand] private Task StartHost() => SendCommand("start");
+    [RelayCommand] private Task StopHost() => SendCommand("stop");
+    [RelayCommand] private Task RestartHost() => SendCommand("restart");
 
-    public void AddManagedService(string executablePath)
+    public async Task AddManagedService(string executablePath)
     {
         try
         {
-            var profile = _managedServices.AddExecutable(executablePath);
+            var profile = await Task.Run(() => _managedServices.AddExecutable(executablePath));
+            _pendingServiceId = _backgroundRefresh is null ? null : profile.Id;
             RefreshManagedServices();
             SelectedManagedService = ManagedServices.FirstOrDefault(service => service.Id == profile.Id);
+            RequestSnapshot();
             LastAction = $"Added local service {profile.Name}";
         }
         catch (Exception exception) { LastAction = exception.Message; }
@@ -393,46 +480,58 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     }
 
     [RelayCommand]
-    private void RemoveManagedService()
+    private async Task RemoveManagedService()
     {
         if (SelectedManagedService is null) { LastAction = "Select a local service first"; return; }
         var service = SelectedManagedService;
         try
         {
-            _managedServices.Remove(service.Id);
+            await Task.Run(() => _managedServices.Remove(service.Id));
             SelectedManagedService = null;
             RefreshManagedServices();
+            RequestSnapshot();
             LastAction = $"Removed {service.Name}";
         }
         catch (Exception exception) { LastAction = exception.Message; }
     }
 
     [RelayCommand]
-    private void SaveManagedServiceSettings()
+    private async Task SaveManagedServiceSettings()
     {
         if (SelectedManagedService is null) { LastAction = "Select a local service first"; return; }
         try
         {
             var selectedId = SelectedManagedService.Id;
-            _managedServices.UpdateLaunchSettings(selectedId, ManagedServiceArguments, ManagedServiceWorkingDirectory,
-                ManagedServiceCategory, ManagedServiceAutoRestart, ManagedServiceMaxRestartAttempts,
-                ManagedServiceHealthCheckUrl, ManagedServiceForceStop, ManagedServiceStopTimeoutSeconds,
-                ServiceEnvironment.Parse(ManagedServiceEnvironment, ManagedServiceSecretReferences), ManagedServiceStartAtLogin);
+            var arguments = ManagedServiceArguments;
+            var directory = ManagedServiceWorkingDirectory;
+            var category = ManagedServiceCategory;
+            var restart = ManagedServiceAutoRestart;
+            var attempts = ManagedServiceMaxRestartAttempts;
+            var health = ManagedServiceHealthCheckUrl;
+            var force = ManagedServiceForceStop;
+            var timeout = ManagedServiceStopTimeoutSeconds;
+            var environment = ServiceEnvironment.Parse(ManagedServiceEnvironment, ManagedServiceSecretReferences);
+            var login = ManagedServiceStartAtLogin;
+            await Task.Run(() => _managedServices.UpdateLaunchSettings(selectedId, arguments, directory,
+                category, restart, attempts, health, force, timeout, environment, login));
             RefreshManagedServices();
             SelectedManagedService = ManagedServices.FirstOrDefault(service => service.Id == selectedId);
             LastAction = $"Saved launch settings for {SelectedManagedService?.Name}";
+            RequestSnapshot();
         }
         catch (Exception exception) { LastAction = exception.Message; }
     }
 
     [RelayCommand]
-    private void OpenManagedServiceLogs()
+    private async Task OpenManagedServiceLogs()
     {
         if (SelectedManagedService is null) { LastAction = "Select a local service first"; return; }
         try
         {
-            _managedServices.OpenLogDirectory(SelectedManagedService.Id);
-            LastAction = $"Opened logs for {SelectedManagedService.Name}";
+            var id = SelectedManagedService.Id;
+            var name = SelectedManagedService.Name;
+            await Task.Run(() => _managedServices.OpenLogDirectory(id));
+            LastAction = $"Opened logs for {name}";
         }
         catch (Exception exception) { LastAction = exception.Message; }
     }
@@ -461,6 +560,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         RefreshManagedServiceEvents(SelectedManagedService?.Id);
         RefreshAllManagedServiceEvents();
         RefreshHostMessages();
+        RequestSnapshot();
     }
 
     private (DateTimeOffset? From, DateTimeOffset? To) GetEventPeriod()
@@ -482,17 +582,18 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         ManagedServiceEvents.Clear();
         if (serviceId is null) return;
         var period = GetEventPeriod();
-        foreach (var serviceEvent in _managedServices.GetEvents(serviceId, 20, period.From, period.To))
+        foreach (var serviceEvent in _backgroundRefresh is null ? _managedServices.GetEvents(serviceId, 20, period.From, period.To)
+                     : _snapshot?.Query.ServiceId == serviceId ? _snapshot.ServiceEvents : [])
             ManagedServiceEvents.Add(new ManagedServiceEventItemViewModel(serviceEvent));
     }
 
     private void RefreshAllManagedServiceEvents()
     {
-        var services = _managedServices.GetServices().ToDictionary(service => service.Profile.Id,
+        var services = ReadServices().ToDictionary(service => service.Profile.Id,
             service => service.Profile, StringComparer.OrdinalIgnoreCase);
         AllManagedServiceEvents.Clear();
         var period = GetEventPeriod();
-        foreach (var serviceEvent in _managedServices.GetAllEvents(100, period.From, period.To))
+        foreach (var serviceEvent in _backgroundRefresh is null ? _managedServices.GetAllEvents(100, period.From, period.To) : _snapshot?.Events ?? [])
         {
             services.TryGetValue(serviceEvent.ServiceId, out var profile);
             if (profile is not null && !MatchesFilter(profile)) continue;
@@ -508,7 +609,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         var selected = SelectedCategory;
         var categories = _registry.GetHosts().Select(host => host.Category)
-            .Concat(_managedServices.GetServices().Select(service => service.Profile.Category))
+            .Concat(ReadServices().Select(service => service.Profile.Category))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(category => category, StringComparer.OrdinalIgnoreCase).ToArray();
         var desired = new[] { "All categories" }.Concat(categories).ToArray();
@@ -537,6 +638,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         {
             await Task.Run(action);
             RefreshManagedServices();
+            RequestSnapshot();
             LastAction = $"{verb} {serviceName}";
         }
         catch (Exception exception) { LastAction = exception.Message; }

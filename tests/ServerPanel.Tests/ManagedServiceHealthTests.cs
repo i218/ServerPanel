@@ -9,6 +9,39 @@ namespace ServerPanel.Tests;
 public sealed class ManagedServiceHealthTests
 {
     [Fact]
+    public async Task BackgroundMonitorWorksWithoutGuiRefresh()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var directory = Path.Combine(Path.GetTempPath(), "ServerPanel.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        await using var server = builder.Build();
+        server.MapGet("/health", () => Results.StatusCode(503));
+        await server.StartAsync();
+        try
+        {
+            using var store = new SqlitePanelStore(Path.Combine(directory, "panel.db"));
+            using var manager = new ManagedServiceManager(store);
+            var profile = manager.AddExecutable(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
+                "WindowsPowerShell", "v1.0", "powershell.exe"));
+            manager.UpdateLaunchSettings(profile.Id, "-NoProfile -Command \"Start-Sleep -Seconds 60\"", directory,
+                "Tests", false, 3, server.Urls.Single() + "/health");
+            var alerted = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.AttentionRequired += (_, message) => alerted.TrySetResult(message);
+            manager.Start(profile.Id);
+            try
+            {
+                manager.StartMonitoring();
+                manager.StartMonitoring(); // Idempotent; no window or GetServices() poll is required.
+                Assert.Contains("Unhealthy", await alerted.Task.WaitAsync(TimeSpan.FromSeconds(15)));
+            }
+            finally { manager.Stop(profile.Id); }
+        }
+        finally { await server.StopAsync(); Directory.Delete(directory, true); }
+    }
+
+    [Fact]
     public async Task HealthAlertsOnlyOnTransitionAndStopsWithProcess()
     {
         if (!OperatingSystem.IsWindows()) return;

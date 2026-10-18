@@ -72,6 +72,8 @@ public partial class MainWindow : Window
 
     private void OnHoldSelectionChanged(object? sender, PropertyChangedEventArgs args)
     {
+        // A collection refresh can briefly clear selection; the timer validates the final process identity.
+        if (_holdModel?.IsApplyingSnapshot == true) return;
         if (_holdModel?.GetSelectedForceStopTarget() != _forceStopHold.Target) CancelHold();
     }
 
@@ -129,6 +131,6 @@ public partial class MainWindow : Window
             return;
         }
 
-        viewModel.AddManagedService(path);
+        await viewModel.AddManagedService(path);
     }
 }

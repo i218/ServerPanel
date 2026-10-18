@@ -52,6 +52,12 @@ public partial class App : Application
             {
                 DataContext = _mainViewModel,
             };
+            _mainViewModel.SetWindowVisible(false);
+            _mainWindow.PropertyChanged += (_, args) =>
+            {
+                if (args.Property == Window.IsVisibleProperty)
+                    _mainViewModel.SetWindowVisible(_mainWindow.IsVisible);
+            };
             _mainWindow.Closing += (_, eventArgs) =>
             {
                 if (_isExiting)
@@ -69,6 +75,7 @@ public partial class App : Application
                 _notifier.Dispose();
             };
             _managedServices.AttentionRequired += OnAttentionRequired;
+            _managedServices.StartMonitoring();
             desktop.Exit += (_, _) =>
             {
                 _managedServices.AttentionRequired -= OnAttentionRequired;

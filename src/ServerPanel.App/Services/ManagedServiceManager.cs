@@ -26,6 +26,7 @@ public sealed class ManagedServiceManager : IDisposable
     private readonly CancellationTokenSource _shutdown = new();
     private readonly CancellationToken _lifetimeToken;
     private volatile bool _disposed;
+    private int _monitoringStarted;
     private readonly ConcurrentDictionary<string, int> _recoveryGenerations = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<Process, byte> _handledExits = new();
 
@@ -47,6 +48,34 @@ public sealed class ManagedServiceManager : IDisposable
         return _store.LoadManagedServices().Select(GetServiceSnapshot)
             .OrderBy(service => service.Profile.Category, StringComparer.OrdinalIgnoreCase)
             .ThenBy(service => service.Profile.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    public void StartMonitoring()
+    {
+        if (_disposed || Interlocked.Exchange(ref _monitoringStarted, 1) != 0) return;
+        _ = Task.Run(async () =>
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+            try
+            {
+                do
+                {
+                    if (_disposed) return;
+                    try
+                    {
+                        foreach (var profile in _store?.LoadManagedServices() ?? [])
+                        {
+                            var gate = GetServiceGate(profile.Id);
+                            if (!Monitor.TryEnter(gate)) continue; // A long Stop must not pause other health checks.
+                            try { if (!_disposed) _ = GetServiceSnapshot(profile); }
+                            finally { Monitor.Exit(gate); }
+                        }
+                    }
+                    catch (Exception exception) { Trace.WriteLine($"ServerPanel service monitor: {exception.GetType().Name}"); }
+                } while (await timer.WaitForNextTickAsync(_lifetimeToken).ConfigureAwait(false));
+            }
+            catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested) { }
+        });
     }
 
     public IReadOnlyList<ManagedServiceEvent> GetEvents(string serviceId, int limit = 30,
