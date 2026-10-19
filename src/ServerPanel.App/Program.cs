@@ -6,12 +6,19 @@ namespace ServerPanel.App;
 sealed class Program
 {
     internal static Services.PanelConfiguration? LoginConfiguration { get; private set; }
+    internal static Services.PanelConfiguration? ResumeConfiguration { get; private set; }
+    internal static bool ResumeHidden { get; private set; }
     // Initialization code. Don't use any Avalonia, third-party APIs or any
     // SynchronizationContext-reliant code before AppMain is called: things aren't initialized
     // yet and stuff might break.
     [STAThread]
     public static void Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--apply-update")
+        {
+            Environment.ExitCode = Services.PanelUpdateInstaller.RunHelperAsync(args[1]).GetAwaiter().GetResult();
+            return;
+        }
         if (args.Length > 0 && args[0] is "--backup" or "--restore")
         {
             try
@@ -35,11 +42,17 @@ sealed class Program
         }
         try
         {
+            if (args.Length > 0 && args[0] == "--after-update")
+            {
+                if (args.Length != 5 || args[4] is not ("hidden" or "visible")) throw new ArgumentException("Invalid update restart arguments.");
+                ResumeConfiguration = Services.WindowsLoginStartup.ParseArguments(["--windows-login", args[1], args[2], args[3]]);
+                ResumeHidden = args[4] == "hidden";
+            }
             if (args.Length > 0 && args[0] == "--windows-login")
                 LoginConfiguration = Services.WindowsLoginStartup.ParseArguments(args);
             using var instance = Services.PanelInstanceLease.TryAcquire();
             if (instance is null) return;
-            BuildAvaloniaApp().StartWithClassicDesktopLifetime(LoginConfiguration is null ? args : []);
+            BuildAvaloniaApp().StartWithClassicDesktopLifetime(LoginConfiguration is null && ResumeConfiguration is null ? args : []);
         }
         catch (Exception exception)
         {

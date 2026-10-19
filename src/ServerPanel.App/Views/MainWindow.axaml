@@ -197,6 +197,14 @@
                             </Grid>
                         </Grid>
                         <StackPanel IsVisible="{Binding IsSettingsSection}" Spacing="12" Margin="8">
+                            <TextBlock Text="Updates" Classes="label"/>
+                            <TextBlock Text="{Binding Updates.VersionLabel}" TextWrapping="Wrap"/>
+                            <CheckBox Content="Automatically update from GitHub Releases (installs while in tray)" IsChecked="{Binding Updates.AutomaticUpdates, Mode=TwoWay}"/>
+                            <WrapPanel Orientation="Horizontal">
+                                <Button Content="Check for updates" Command="{Binding Updates.CheckForUpdatesCommand}" Margin="0,0,8,0"/>
+                                <Button Content="Install and restart" Command="{Binding Updates.InstallUpdateCommand}" IsEnabled="{Binding Updates.CanInstall}"/>
+                            </WrapPanel>
+                            <TextBlock Text="{Binding Updates.Status}" TextWrapping="Wrap"/>
                             <TextBlock Text="Local data and Windows startup" Classes="label"/>
                             <Button Content="Back up data" Command="{Binding BackupDatabaseCommand}" HorizontalAlignment="Left"/>
                             <StackPanel IsVisible="{Binding CanConfigureLoginStartup}" Spacing="8">

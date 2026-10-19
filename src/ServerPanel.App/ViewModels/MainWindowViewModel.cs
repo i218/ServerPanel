@@ -9,6 +9,12 @@ namespace ServerPanel.App.ViewModels;
 
 public partial class MainWindowViewModel : ViewModelBase, IDisposable
 {
+    public PanelUpdateViewModel? Updates { get; set; }
+    private int _activeServiceActions;
+    public bool HasActiveOperations => Volatile.Read(ref _activeServiceActions) != 0 ||
+        StartHostCommand.IsRunning || StopHostCommand.IsRunning || RestartHostCommand.IsRunning ||
+        StartManagedServiceCommand.IsRunning || StopManagedServiceCommand.IsRunning || RestartManagedServiceCommand.IsRunning ||
+        RemoveManagedServiceCommand.IsRunning || SaveManagedServiceSettingsCommand.IsRunning || BackupDatabaseCommand.IsRunning;
     private readonly HostRegistry _registry;
     private readonly ManagedServiceManager _managedServices;
     private readonly TimeProvider _timeProvider;
@@ -632,6 +638,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private async Task RunManagedServiceAction(Action action, string verb)
     {
+        Interlocked.Increment(ref _activeServiceActions);
         var serviceName = SelectedManagedService?.Name ?? "service";
         LastAction = $"{verb} {serviceName}…";
         try
@@ -642,6 +649,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             LastAction = $"{verb} {serviceName}";
         }
         catch (Exception exception) { LastAction = exception.Message; }
+        finally { Interlocked.Decrement(ref _activeServiceActions); }
     }
 }
 

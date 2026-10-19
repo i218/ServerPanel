@@ -17,6 +17,7 @@ public partial class App : Application
     private PanelApiServer? _apiServer;
     private MainWindow? _mainWindow;
     private MainWindowViewModel? _mainViewModel;
+    private PanelUpdateViewModel? _updates;
     private bool _isExiting;
     private readonly WindowsTrayNotifier _notifier = new();
     private readonly Avalonia.Threading.DispatcherTimer _notificationExpiry = new()
@@ -26,7 +27,7 @@ public partial class App : Application
 
     public App()
     {
-        _configuration = Program.LoginConfiguration ?? PanelConfiguration.FromEnvironment();
+        _configuration = Program.ResumeConfiguration ?? Program.LoginConfiguration ?? PanelConfiguration.FromEnvironment();
         _store = new SqlitePanelStore(_configuration.DatabasePath, _configuration.RetentionDays);
         _registry = new HostRegistry(_store);
         _managedServices = new ManagedServiceManager(_store);
@@ -47,10 +48,19 @@ public partial class App : Application
                 ? new WindowsLoginStartup(new CurrentUserLoginStartupEntry(), Environment.ProcessPath ?? "", _configuration)
                 : null;
             _mainViewModel = new MainWindowViewModel(_registry, _managedServices, _configuration.ApiAddress, loginStartup: loginStartup);
+            _updates = new PanelUpdateViewModel(_configuration, path => _store.CreateBackup(path),
+                hidden => !_isExiting && (!hidden || _mainWindow is { IsVisible: false }) && !_mainViewModel.HasActiveOperations,
+                () => { _isExiting = true; desktop.Shutdown(); });
+            _mainViewModel.Updates = _updates;
             _ = StartApiAsync(_apiServer, _mainViewModel);
             _mainWindow = new MainWindow
             {
                 DataContext = _mainViewModel,
+            };
+            _updates.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(PanelUpdateViewModel.IsInstalling))
+                    _mainWindow.IsEnabled = !_updates.IsInstalling;
             };
             _mainViewModel.SetWindowVisible(false);
             _mainWindow.PropertyChanged += (_, args) =>
@@ -67,7 +77,7 @@ public partial class App : Application
                 _mainWindow.Hide();
             };
             // The desktop lifetime automatically shows MainWindow. Do not assign it on login.
-            if (Program.LoginConfiguration is null)
+            if (Program.LoginConfiguration is null && !Program.ResumeHidden)
                 desktop.MainWindow = _mainWindow;
             _notificationExpiry.Tick += (_, _) =>
             {
@@ -76,11 +86,13 @@ public partial class App : Application
             };
             _managedServices.AttentionRequired += OnAttentionRequired;
             _managedServices.StartMonitoring();
+            _updates.Start();
             desktop.Exit += (_, _) =>
             {
                 _managedServices.AttentionRequired -= OnAttentionRequired;
                 _notificationExpiry.Stop();
                 _notifier.Dispose();
+                _updates.Dispose();
                 _mainViewModel.Dispose();
                 _managedServices.Dispose();
                 _apiServer.DisposeAsync().AsTask().GetAwaiter().GetResult();

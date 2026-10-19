@@ -8,6 +8,7 @@ ServerPanel is intended for small services on one machine: bots, websites, backg
 
 ## Features
 
+- Automatic updates from public GitHub Releases: SHA-256 verification, database backup and tray-only unattended installation. [Details and recovery](docs/auto-update.md).
 - A dashboard with `ONLINE / STALE / OFFLINE` status indicators.
 - CPU, memory, request volume, error rate, uptime, health, version, and aggregated host statistics.
 - An embedded HTTP API at `http://127.0.0.1:5088`.
