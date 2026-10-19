@@ -87,8 +87,12 @@ try {
     $child = [Diagnostics.Process]::GetProcessById($restarted[0].ProcessId)
     $owned.Add($child)
     $after = Wait-PanelApi $child
-    $hosts = @(Invoke-RestMethod "$after/api/hosts")
-    if (!($hosts | Where-Object id -EQ 'update-smoke')) { throw 'Persisted host did not survive replacement/restart.' }
+    # Invoke-RestMethod preserves a top-level JSON array as one pipeline object.
+    # Decode the raw response explicitly so Where-Object receives individual hosts.
+    $hostResponse = Invoke-WebRequest "$after/api/hosts"
+    $hostResponse.Content | Set-Content -LiteralPath (Join-Path $smoke 'hosts-after.json') -Encoding utf8NoBOM
+    $hosts = $hostResponse.Content | ConvertFrom-Json
+    if (@($hosts | Where-Object { $_.id -eq 'update-smoke' }).Count -ne 1) { throw 'Persisted host did not survive replacement/restart.' }
     if (!(Get-ChildItem -LiteralPath $smoke -Filter '*.previous-*')) { throw 'Previous executable was not preserved.' }
     $result = [ordered]@{ version = $version; packageValidated = $true; helperReady = $true; replacementAndRestart = $true
         apiBefore = $before; apiAfter = $after; persistedHost = $true; parentId = $parent.Id; restartedId = $child.Id
