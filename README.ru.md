@@ -37,6 +37,8 @@
 
 ## Запуск
 
+Переносимые Windows-пакеты публикуются во вкладке **Releases** репозитория. Локальная сборка и автоматическая публикация описаны в [releases/](releases/README.ru.md).
+
 ```powershell
 dotnet run --project src/ServerPanel.App
 ```

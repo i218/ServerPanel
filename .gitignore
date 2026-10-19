@@ -8,3 +8,7 @@ TestResults/
 *.db
 *.db-wal
 *.db-shm
+releases/ServerPanel-*/
+releases/ServerPanel-*.zip
+releases/ServerPanel-*.sha256
+releases/.staging-*/

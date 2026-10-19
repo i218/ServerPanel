@@ -34,6 +34,8 @@ ServerPanel is intended for small services on one machine: bots, websites, backg
 
 ## Run
 
+Portable Windows packages are published in the repository's **Releases** tab. For local packages and automated publication, see [releases/](releases/README.md).
+
 To run from source, install the .NET 10 SDK:
 
 ```powershell
