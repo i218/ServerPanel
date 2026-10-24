@@ -16,6 +16,47 @@ public sealed class ManagedServiceManager : IDisposable
         _output.Get("service", serviceId, limit);
     private readonly string? _logsRoot;
     private readonly ConcurrentDictionary<string, Process> _processes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _inputGates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<Process, byte> _failedInput = new();
+    private readonly ConcurrentDictionary<Process, byte> _stdinProcesses = new();
+
+    public async Task SendInputAsync(string id, int expectedPid, DateTimeOffset expectedStartedUtc, string text)
+    {
+        text = ConsoleInput.Validate(text);
+        var gate = _inputGates.GetOrAdd(id, _ => new SemaphoreSlim(1));
+        if (!await gate.WaitAsync(0).ConfigureAwait(false)) throw new InvalidOperationException("Another console write is in progress.");
+        Process? process = null;
+        var writing = false;
+        try
+        {
+            lock (GetServiceGate(id))
+            {
+                if (_disposed || !_processes.TryGetValue(id, out process) || process.HasExited ||
+                    process.Id != expectedPid || process.StartTime.ToUniversalTime() != expectedStartedUtc.UtcDateTime ||
+                    !_stdinProcesses.ContainsKey(process) || _failedInput.ContainsKey(process))
+                    throw new InvalidOperationException("Input is unavailable or the process identity changed. Restart through the panel to attach stdin.");
+            }
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            writing = true;
+            var writer = process.StandardInput;
+            var write = Task.Run(async () =>
+            {
+                await writer.WriteLineAsync(text.AsMemory(), timeout.Token).ConfigureAwait(false);
+                await writer.FlushAsync(timeout.Token).ConfigureAwait(false);
+            });
+            // Some synchronous anonymous-pipe implementations cannot abort an in-flight OS write.
+            // Bound the caller's wait as well; a timed-out pipe stays disabled, never retried.
+            await write.WaitAsync(timeout.Token).ConfigureAwait(false);
+            RecordEvent(id, "Console", "Console input written to stdin (not an execution acknowledgement)");
+        }
+        catch (Exception) when (writing && process is not null)
+        {
+            // A cancelled/failed write may have partially arrived. Never resend it automatically.
+            _failedInput.TryAdd(process, 0);
+            throw;
+        }
+        finally { gate.Release(); NotifyChanged(); }
+    }
     private readonly ConcurrentDictionary<string, string> _lastExit = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, object> _serviceGates = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, object> _logGates = new(StringComparer.OrdinalIgnoreCase);
@@ -124,7 +165,8 @@ public sealed class ManagedServiceManager : IDisposable
                 {
                     QueueHealthProbe(profile, process);
                     return new ManagedServiceSnapshot(profile, true, process.Id,
-                        _healthStates.GetValueOrDefault(profile.Id, "Running"), null);
+                        _healthStates.GetValueOrDefault(profile.Id, "Running"), null,
+                        _stdinProcesses.ContainsKey(process) && !_failedInput.ContainsKey(process));
                 }
 
                 OnProcessExited(profile.Id, process);
@@ -220,6 +262,7 @@ public sealed class ManagedServiceManager : IDisposable
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                RedirectStandardInput = profile.ConsoleInputEnabled,
             },
             EnableRaisingEvents = true,
         };
@@ -237,6 +280,7 @@ public sealed class ManagedServiceManager : IDisposable
         {
             if (!process.Start())
                 throw new InvalidOperationException($"Could not start '{profile.Name}'.");
+            if (profile.ConsoleInputEnabled) _stdinProcesses.TryAdd(process, 0);
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
         }
@@ -364,7 +408,7 @@ public sealed class ManagedServiceManager : IDisposable
     public void UpdateLaunchSettings(string id, string arguments, string workingDirectory, string category,
         bool autoRestart, int maxRestartAttempts, string healthCheckUrl,
         bool forceStop = false, int stopTimeoutSeconds = 3,
-        IReadOnlyList<ServiceEnvironmentVariable>? environmentVariables = null, bool? startAtLogin = null)
+        IReadOnlyList<ServiceEnvironmentVariable>? environmentVariables = null, bool? startAtLogin = null, bool? consoleInputEnabled = null)
     {
         lock (GetServiceGate(id))
         {
@@ -388,6 +432,7 @@ public sealed class ManagedServiceManager : IDisposable
                 StopTimeoutSeconds = Math.Clamp(stopTimeoutSeconds, 1, 120),
                 EnvironmentVariables = ServiceEnvironment.Normalize(environmentVariables ?? profile.EnvironmentVariables),
                 StartAtLogin = startAtLogin ?? profile.StartAtLogin,
+                ConsoleInputEnabled = consoleInputEnabled ?? profile.ConsoleInputEnabled,
             });
             CancelRecovery(id);
             RecordEvent(id, "Settings", "Launch settings updated");
@@ -423,6 +468,8 @@ public sealed class ManagedServiceManager : IDisposable
         foreach (var process in _processes.Values)
             process.Dispose();
         _processes.Clear();
+        _stdinProcesses.Clear();
+        _failedInput.Clear();
         _shutdown.Dispose();
     }
 
@@ -435,6 +482,8 @@ public sealed class ManagedServiceManager : IDisposable
 
     private void OnProcessExited(string id, Process process)
     {
+        _failedInput.TryRemove(process, out _);
+        _stdinProcesses.TryRemove(process, out _);
         lock (GetServiceGate(id))
         {
             if (_disposed) return;

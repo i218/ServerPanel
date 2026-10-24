@@ -87,7 +87,7 @@ public sealed class DatabaseRecoveryTests
             {
                 connection.Open();
                 using var command = connection.CreateCommand();
-                command.CommandText = "DROP TABLE latest_output;";
+                command.CommandText = "ALTER TABLE managed_services DROP COLUMN console_input_enabled; DROP TABLE latest_output;";
                 command.ExecuteNonQuery();
                 if (version <= 9)
                 {
@@ -145,7 +145,7 @@ public sealed class DatabaseRecoveryTests
                         command.ExecuteNonQuery();
                     }
                 }
-                command.CommandText = $"PRAGMA user_version={version};";
+                command.CommandText = $"ALTER TABLE host_commands DROP COLUMN input; PRAGMA user_version={version};";
                 command.ExecuteNonQuery();
             }
             using var migrated = new SqlitePanelStore(path);

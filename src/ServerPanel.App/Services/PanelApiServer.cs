@@ -69,9 +69,10 @@ public sealed class PanelApiServer : IAsyncDisposable
         });
         app.MapPost("/api/hosts/{id}/commands", (string id, CommandRequest command) =>
         {
-            try { return Results.Accepted(value: _registry.EnqueueCommand(id, command.Action)); }
+            try { return Results.Accepted(value: _registry.EnqueueCommand(id, command.Action, command.Input, command.SessionId)); }
             catch (KeyNotFoundException e) { return Results.NotFound(new { error = e.Message }); }
             catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
+            catch (InvalidOperationException e) { return Results.Conflict(new { error = e.Message }); }
         });
         app.MapGet("/api/hosts/{id}/commands", (string id, string? sessionId) =>
         {

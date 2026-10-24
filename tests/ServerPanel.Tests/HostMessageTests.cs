@@ -104,7 +104,7 @@ public sealed class HostMessageTests
         {
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = "DROP TABLE latest_output; ALTER TABLE hosts DROP COLUMN session_id; ALTER TABLE host_commands DROP COLUMN expires_at_utc; ALTER TABLE host_commands DROP COLUMN target_session_id; DROP TABLE host_messages; PRAGMA user_version=8;";
+            command.CommandText = "ALTER TABLE managed_services DROP COLUMN console_input_enabled; ALTER TABLE host_commands DROP COLUMN input; DROP TABLE latest_output; ALTER TABLE hosts DROP COLUMN session_id; ALTER TABLE host_commands DROP COLUMN expires_at_utc; ALTER TABLE host_commands DROP COLUMN target_session_id; DROP TABLE host_messages; PRAGMA user_version=8;";
             command.ExecuteNonQuery();
         }
         using var migrated = new SqlitePanelStore(store!.DatabasePath, timeProvider: clock);

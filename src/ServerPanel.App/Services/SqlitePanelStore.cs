@@ -7,7 +7,7 @@ namespace ServerPanel.App.Services;
 
 public sealed class SqlitePanelStore : IPanelStore
 {
-    private const int SchemaVersion = 11;
+    private const int SchemaVersion = 12;
     private readonly object _gate = new();
     private readonly string _connectionString;
     private readonly TimeProvider _timeProvider;
@@ -227,8 +227,8 @@ public sealed class SqlitePanelStore : IPanelStore
             using var connection = OpenConnection();
             using var command = connection.CreateCommand();
             command.CommandText = """
-                INSERT INTO host_commands (id, host_id, action, created_at_utc, expires_at_utc, target_session_id)
-                VALUES ($id, $hostId, $action, $created, $expires, $session);
+                INSERT INTO host_commands (id, host_id, action, created_at_utc, expires_at_utc, target_session_id, input)
+                VALUES ($id, $hostId, $action, $created, $expires, $session, $input);
                 """;
             command.Parameters.AddWithValue("$id", hostCommand.Id);
             command.Parameters.AddWithValue("$hostId", hostId);
@@ -236,6 +236,7 @@ public sealed class SqlitePanelStore : IPanelStore
             command.Parameters.AddWithValue("$created", Format(hostCommand.CreatedAtUtc));
             command.Parameters.AddWithValue("$expires", Format(hostCommand.ExpiresAtUtc ?? hostCommand.CreatedAtUtc + HostRegistry.CommandLifetime));
             command.Parameters.AddWithValue("$session", (object?)hostCommand.TargetSessionId ?? DBNull.Value);
+            command.Parameters.AddWithValue("$input", (object?)hostCommand.Input ?? DBNull.Value);
             command.ExecuteNonQuery();
         }
     }
@@ -262,7 +263,7 @@ public sealed class SqlitePanelStore : IPanelStore
             {
                 select.Transaction = transaction;
                 select.CommandText = """
-                    SELECT id, action, created_at_utc, expires_at_utc, target_session_id
+                    SELECT id, action, created_at_utc, expires_at_utc, target_session_id, input
                     FROM host_commands
                     WHERE host_id = $hostId
                       AND (status = 'Pending' OR (status = 'Leased' AND lease_expires_at_utc <= $now))
@@ -275,7 +276,8 @@ public sealed class SqlitePanelStore : IPanelStore
                 while (reader.Read())
                     commands.Add(new HostCommand(reader.GetString(0), reader.GetString(1), Parse(reader.GetString(2)),
                         "Pending", LeaseExpiresAtUtc: now + leaseDuration, LeaseToken: Guid.NewGuid().ToString("N"),
-                        ExpiresAtUtc: Parse(reader.GetString(3)), TargetSessionId: reader.IsDBNull(4) ? null : reader.GetString(4)));
+                        ExpiresAtUtc: Parse(reader.GetString(3)), TargetSessionId: reader.IsDBNull(4) ? null : reader.GetString(4),
+                        Input: reader.IsDBNull(5) ? null : reader.GetString(5)));
             }
 
             if (commands.Count > 0)
@@ -485,7 +487,7 @@ public sealed class SqlitePanelStore : IPanelStore
             using var command = connection.CreateCommand();
             command.CommandText = """
                 SELECT id, action, created_at_utc, status, lease_expires_at_utc,
-                       acknowledged_at_utc, succeeded, result, expires_at_utc, target_session_id
+                       acknowledged_at_utc, succeeded, result, expires_at_utc, target_session_id, input
                 FROM host_commands WHERE host_id = $hostId
                 ORDER BY created_at_utc DESC, id DESC LIMIT $limit;
                 """;
@@ -499,7 +501,7 @@ public sealed class SqlitePanelStore : IPanelStore
                     reader.IsDBNull(5) ? null : Parse(reader.GetString(5)),
                     reader.IsDBNull(6) ? null : reader.GetInt32(6) != 0,
                     reader.IsDBNull(7) ? null : reader.GetString(7),
-                    Parse(reader.GetString(8)), reader.IsDBNull(9) ? null : reader.GetString(9)));
+                    Parse(reader.GetString(8)), reader.IsDBNull(9) ? null : reader.GetString(9), reader.IsDBNull(10) ? null : reader.GetString(10)));
             return commands;
         }
     }
@@ -513,7 +515,7 @@ public sealed class SqlitePanelStore : IPanelStore
             command.CommandText = """
                 SELECT id, name, executable_path, arguments, working_directory, created_at_utc,
                        process_id, process_started_utc, category, auto_restart, max_restart_attempts, health_check_url,
-                       force_stop, stop_timeout_seconds, environment_json, start_at_login
+                       force_stop, stop_timeout_seconds, environment_json, start_at_login, console_input_enabled
                 FROM managed_services ORDER BY category COLLATE NOCASE, name COLLATE NOCASE;
                 """;
             using var reader = command.ExecuteReader();
@@ -526,7 +528,7 @@ public sealed class SqlitePanelStore : IPanelStore
                     reader.GetInt32(9) != 0, reader.GetInt32(10), reader.GetString(11),
                     reader.GetInt32(12) != 0, reader.GetInt32(13),
                     ServiceEnvironment.Normalize(JsonSerializer.Deserialize<ServiceEnvironmentVariable[]>(reader.GetString(14))),
-                    reader.GetInt32(15) != 0));
+                    reader.GetInt32(15) != 0, reader.GetInt32(16) != 0));
             return services;
         }
     }
@@ -540,16 +542,17 @@ public sealed class SqlitePanelStore : IPanelStore
             command.CommandText = """
                 INSERT INTO managed_services (
                     id, name, executable_path, arguments, working_directory, created_at_utc, process_id, process_started_utc,
-                    category, auto_restart, max_restart_attempts, health_check_url, force_stop, stop_timeout_seconds, environment_json, start_at_login)
+                    category, auto_restart, max_restart_attempts, health_check_url, force_stop, stop_timeout_seconds, environment_json, start_at_login, console_input_enabled)
                 VALUES ($id, $name, $executable, $arguments, $working, $created, $pid, $started,
-                    $category, $autoRestart, $maxRestartAttempts, $healthCheckUrl, $forceStop, $stopTimeout, $environment, $startAtLogin)
+                    $category, $autoRestart, $maxRestartAttempts, $healthCheckUrl, $forceStop, $stopTimeout, $environment, $startAtLogin, $consoleInput)
                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, executable_path = excluded.executable_path,
                     arguments = excluded.arguments, working_directory = excluded.working_directory,
                     process_id = excluded.process_id, process_started_utc = excluded.process_started_utc,
                     category = excluded.category, auto_restart = excluded.auto_restart,
                     max_restart_attempts = excluded.max_restart_attempts, health_check_url = excluded.health_check_url,
                     force_stop = excluded.force_stop, stop_timeout_seconds = excluded.stop_timeout_seconds,
-                    environment_json = excluded.environment_json, start_at_login = excluded.start_at_login;
+                    environment_json = excluded.environment_json, start_at_login = excluded.start_at_login,
+                    console_input_enabled = excluded.console_input_enabled;
                 """;
             command.Parameters.AddWithValue("$id", service.Id);
             command.Parameters.AddWithValue("$name", service.Name);
@@ -567,6 +570,7 @@ public sealed class SqlitePanelStore : IPanelStore
             command.Parameters.AddWithValue("$stopTimeout", Math.Clamp(service.StopTimeoutSeconds, 1, 120));
             command.Parameters.AddWithValue("$environment", JsonSerializer.Serialize(ServiceEnvironment.Normalize(service.EnvironmentVariables)));
             command.Parameters.AddWithValue("$startAtLogin", service.StartAtLogin ? 1 : 0);
+            command.Parameters.AddWithValue("$consoleInput", service.ConsoleInputEnabled ? 1 : 0);
             command.ExecuteNonQuery();
         }
     }
@@ -732,6 +736,15 @@ public sealed class SqlitePanelStore : IPanelStore
                 MigrateV9ToV10(connection);
             if (version is >= 1 and <= 10)
                 CreateOutputSchema(connection);
+            if (version is >= 0 and <= 11)
+            {
+                using var transaction = connection.BeginTransaction();
+                using var upgrade = connection.CreateCommand();
+                upgrade.Transaction = transaction;
+                upgrade.CommandText = "ALTER TABLE host_commands ADD COLUMN input TEXT NULL; ALTER TABLE managed_services ADD COLUMN console_input_enabled INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=12;";
+                upgrade.ExecuteNonQuery();
+                transaction.Commit();
+            }
 
             RefreshCommandSafety(connection);
             PruneExpiredRecords(connection);
@@ -912,7 +925,7 @@ public sealed class SqlitePanelStore : IPanelStore
         command.CommandText = """
             UPDATE host_commands SET status='Cancelled', acknowledged_at_utc=$now, succeeded=0,
                 result='Host session changed', lease_token=NULL, lease_expires_at_utc=NULL
-                WHERE status IN ('Pending', 'Leased') AND action IN ('stop', 'restart')
+                WHERE status IN ('Pending', 'Leased') AND action IN ('stop', 'restart', 'console')
                   AND target_session_id IS NOT (SELECT session_id FROM hosts WHERE id=host_commands.host_id);
             UPDATE host_commands SET status='Expired', acknowledged_at_utc=$now, succeeded=0,
                 result='Command validity expired', lease_token=NULL, lease_expires_at_utc=NULL

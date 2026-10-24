@@ -104,6 +104,14 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void ConsoleInputKeyDown(object? sender, KeyEventArgs args)
+    {
+        if (args.Key != Key.Enter || args.KeyModifiers != KeyModifiers.None || DataContext is not MainWindowViewModel model) return;
+        args.Handled = true;
+        if (model.CanSendConsoleInput && !model.SendConsoleInputCommand.IsRunning)
+            await model.SendConsoleInputCommand.ExecuteAsync(null);
+    }
+
     private async void AddManagedServiceClick(object? sender, RoutedEventArgs eventArgs)
     {
         if (DataContext is not MainWindowViewModel viewModel)

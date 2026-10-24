@@ -58,6 +58,6 @@ public sealed class HostRegistryTests
 
         var exception = Assert.Throws<ArgumentException>(() => registry.EnqueueCommand("worker", "delete"));
 
-        Assert.Contains("start, stop, or restart", exception.Message);
+        Assert.Contains("start, stop, restart, or console", exception.Message);
     }
 }

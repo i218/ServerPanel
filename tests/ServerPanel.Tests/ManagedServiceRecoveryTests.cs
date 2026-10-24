@@ -59,6 +59,7 @@ public sealed class ManagedServiceRecoveryTests
         if (!OperatingSystem.IsWindows()) return;
         var directory = Path.Combine(Path.GetTempPath(), "ServerPanel.Tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
+        Exception? originalFailure = null;
         try
         {
             using var store = new SqlitePanelStore(Path.Combine(directory, "panel.db"));
@@ -80,7 +81,12 @@ public sealed class ManagedServiceRecoveryTests
             Assert.Equal(0, alerts);
             Assert.False(Assert.Single(second.GetServices()).IsRunning);
         }
-        finally { Directory.Delete(directory, true); }
+        catch (Exception exception) { originalFailure = exception; throw; }
+        finally
+        {
+            try { Directory.Delete(directory, true); }
+            catch (IOException cleanup) when (originalFailure is not null) { throw new AggregateException(originalFailure, cleanup); }
+        }
     }
 
     private static string PowerShellPath() => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),

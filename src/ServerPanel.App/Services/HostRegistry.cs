@@ -5,7 +5,7 @@ namespace ServerPanel.App.Services;
 
 public sealed class HostRegistry
 {
-    private static readonly HashSet<string> AllowedActions = new(StringComparer.OrdinalIgnoreCase) { "start", "stop", "restart" };
+    private static readonly HashSet<string> AllowedActions = new(StringComparer.OrdinalIgnoreCase) { "start", "stop", "restart", "console" };
     private readonly ConcurrentDictionary<string, HostSnapshot> _hosts = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, HostCommand> _commandHistory = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _commandHosts = new(StringComparer.OrdinalIgnoreCase);
@@ -97,7 +97,7 @@ public sealed class HostRegistry
             Clamped(heartbeat.CpuPercent, 0, 100), Math.Max(0, heartbeat.MemoryMb),
             Math.Max(0, heartbeat.RequestsPerMinute), Clamped(heartbeat.ErrorRatePercent, 0, 100),
             Math.Max(0, heartbeat.UptimeSeconds), Normalized(heartbeat.Version, "unknown"),
-            Normalized(heartbeat.Health, "Healthy"), _timeProvider.GetUtcNow(), NormalizedCategory(heartbeat.Category), sessionId);
+            Normalized(heartbeat.Health, "Healthy"), _timeProvider.GetUtcNow(), NormalizedCategory(heartbeat.Category), sessionId, heartbeat.SupportsConsoleInput);
         _store?.SaveHeartbeat(snapshot);
         _hosts[id.Trim()] = snapshot;
         RefreshMemoryCommandSafety();
@@ -110,20 +110,28 @@ public sealed class HostRegistry
         .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     public HostSnapshot? GetHost(string id) => _hosts.TryGetValue(id, out var host) ? host : null;
 
-    public HostCommand EnqueueCommand(string hostId, string action)
+    public HostCommand EnqueueCommand(string hostId, string action, string? input = null, string? expectedSessionId = null)
     {
-        lock (_commandGate) return EnqueueCommandCore(hostId, action);
+        lock (_commandGate) return EnqueueCommandCore(hostId, action, input, expectedSessionId);
     }
 
-    private HostCommand EnqueueCommandCore(string hostId, string action)
+    private HostCommand EnqueueCommandCore(string hostId, string action, string? input, string? expectedSessionId)
     {
         if (!_hosts.ContainsKey(hostId)) throw new KeyNotFoundException($"Host '{hostId}' is not registered.");
-        if (!AllowedActions.Contains(action)) throw new ArgumentException("Action must be start, stop, or restart.", nameof(action));
+        if (!AllowedActions.Contains(action)) throw new ArgumentException("Action must be start, stop, restart, or console.", nameof(action));
         var now = _timeProvider.GetUtcNow();
         var normalizedAction = action.ToLowerInvariant();
+        if (normalizedAction == "console")
+        {
+            input = ConsoleInput.Validate(input);
+            var host = GetHost(hostId)!;
+            if (!host.SupportsConsoleInput || host.SessionId is null || NormalizeSession(expectedSessionId) != host.SessionId || now - host.LastSeenUtc > TimeSpan.FromSeconds(30))
+                throw new InvalidOperationException("Console input requires a fresh heartbeat, sessionId and supportsConsoleInput=true.");
+        }
+        else if (input is not null) throw new ArgumentException("Input is allowed only for console commands.");
         var command = new HostCommand(Guid.NewGuid().ToString("N"), normalizedAction, now,
             ExpiresAtUtc: now + CommandLifetime,
-            TargetSessionId: normalizedAction is "stop" or "restart" ? GetHost(hostId)!.SessionId : null);
+            TargetSessionId: normalizedAction is "stop" or "restart" or "console" ? GetHost(hostId)!.SessionId : null, Input: input);
         if (_store is not null)
             _store.EnqueueCommand(hostId, command);
         else
@@ -233,7 +241,7 @@ public sealed class HostRegistry
         var now = _timeProvider.GetUtcNow();
         foreach (var command in _commandHistory.Values.Where(command => command.Status is "Pending" or "Leased"))
         {
-            var staleSession = command.Action is "stop" or "restart" &&
+            var staleSession = command.Action is "stop" or "restart" or "console" &&
                 _commandHosts.TryGetValue(command.Id, out var hostId) && GetHost(hostId)?.SessionId != command.TargetSessionId;
             var expired = command.ExpiresAtUtc <= now &&
                 (command.Status == "Pending" || command.LeaseExpiresAtUtc <= now);

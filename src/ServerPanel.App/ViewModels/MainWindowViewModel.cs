@@ -12,6 +12,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public PanelUpdateViewModel? Updates { get; set; }
     private int _activeServiceActions;
     public bool HasActiveOperations => Volatile.Read(ref _activeServiceActions) != 0 ||
+        SendConsoleInputCommand.IsRunning ||
         StartHostCommand.IsRunning || StopHostCommand.IsRunning || RestartHostCommand.IsRunning ||
         StartManagedServiceCommand.IsRunning || StopManagedServiceCommand.IsRunning || RestartManagedServiceCommand.IsRunning ||
         RemoveManagedServiceCommand.IsRunning || SaveManagedServiceSettingsCommand.IsRunning || BackupDatabaseCommand.IsRunning;
@@ -50,6 +51,66 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private int _detailsTabIndex;
     [ObservableProperty] private string _outputText = string.Empty;
     [ObservableProperty] private string _outputSummary = "No captured output yet";
+    [ObservableProperty] private IReadOnlyList<FormattedOutputGroup> _outputGroups = [];
+    [ObservableProperty] private bool _showRawOutput;
+    [ObservableProperty] private string _consoleInputText = string.Empty;
+    [ObservableProperty] private string _consoleInputStatus = string.Empty;
+    [ObservableProperty] private bool _canSendConsoleInput;
+    private string? _consoleTarget;
+
+    private void RefreshConsoleTarget()
+    {
+        if (_applyingSnapshot) return;
+        var key = ShowHostDetails && SelectedHost is { } host ? $"host/{host.Id}/{host.SessionId}" :
+            ShowServiceDetails && SelectedManagedService is { } service ? $"service/{service.Id}/{service.ProcessId}/{service.ProcessStartedUtc:O}" : null;
+        if (_consoleTarget != key)
+        {
+            _consoleTarget = key;
+            ConsoleInputText = string.Empty;
+            ConsoleInputStatus = string.Empty;
+        }
+        var wasAvailable = CanSendConsoleInput;
+        CanSendConsoleInput = ShowHostDetails && SelectedHost is { SupportsConsoleInput: true, SessionId: not null, Status: "ONLINE" } ||
+            ShowServiceDetails && SelectedManagedService is { CanWriteInput: true, IsRunning: true };
+        if (CanSendConsoleInput && !wasAvailable) ConsoleInputStatus = string.Empty;
+        if (!CanSendConsoleInput)
+            ConsoleInputStatus = ShowHostDetails ? "Client must announce supportsConsoleInput=true and a sessionId in a fresh heartbeat."
+                : "stdin unavailable: start/restart this service through the panel. Reattached processes have no stdin pipe.";
+    }
+
+    [RelayCommand]
+    private async Task SendConsoleInput()
+    {
+        var key = _consoleTarget;
+        var text = ConsoleInputText;
+        var host = ShowHostDetails ? SelectedHost : null;
+        var service = ShowServiceDetails ? SelectedManagedService : null;
+        try
+        {
+            if (!CanSendConsoleInput) throw new InvalidOperationException("Console input is unavailable for this selection.");
+            ConsoleInput.Validate(text);
+            if (host is not null)
+            {
+                await Task.Run(() =>
+                {
+                    _registry.EnqueueCommand(host.Id, "console", text, host.SessionId);
+                });
+            }
+            else if (service is { ProcessId: { } pid, ProcessStartedUtc: { } started })
+                await Task.Run(() => _managedServices.SendInputAsync(service.Id, pid, started, text));
+            else throw new InvalidOperationException("The selected process is not running.");
+            if (_consoleTarget != key) return;
+            if (ConsoleInputText == text) ConsoleInputText = string.Empty;
+            ConsoleInputStatus = host is null ? "Written to stdin; execution is not confirmed." : "Console command queued for this session (valid for 60s). Await the client's ACK/output.";
+            RequestDataSnapshot();
+        }
+        catch (Exception exception)
+        {
+            if (_consoleTarget == key) ConsoleInputStatus = exception is OperationCanceledException
+                ? "Console write timed out; delivery is uncertain. Do not resend without checking the process output."
+                : exception.Message;
+        }
+    }
     private int _outputRefreshPending;
     private int _outputTabVisible;
 
@@ -78,6 +139,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void RefreshOutput()
     {
+        RefreshConsoleTarget();
         RequestSnapshot();
         if (_backgroundRefresh is not null)
         {
@@ -98,7 +160,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         OutputSummary = lines.Count == 0 ? "No captured output yet · client hosts must send output through the API"
             : $"Latest {lines.Count} / {LatestOutput.Capacity} records · older output is overwritten";
         var text = string.Join(Environment.NewLine, lines.Select(line => $"[{line.RecordedAtUtc.ToLocalTime():HH:mm:ss.fff}] [{line.Stream}] {line.Text}"));
-        if (OutputText != text) OutputText = text;
+        if (OutputText != text)
+        {
+            OutputText = text;
+            OutputGroups = OutputFormatter.Format(lines);
+        }
     }
 
     public void SetWindowVisible(bool visible)
@@ -152,7 +218,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 RequestDataSnapshot();
             }
         }
-        finally { _applyingSnapshot = false; _snapshotEditorServiceId = null; }
+        finally { _applyingSnapshot = false; _snapshotEditorServiceId = null; RefreshConsoleTarget(); }
     }
     public int ContentColumnSpan => IsEventsSection || IsSettingsSection ? 2 : 1;
     public string SectionTitle => SelectedSection switch
@@ -198,6 +264,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private string _managedServiceCategory = "Other";
     [ObservableProperty] private bool _managedServiceAutoRestart;
     [ObservableProperty] private bool _managedServiceStartAtLogin;
+    [ObservableProperty] private bool _managedServiceConsoleInputEnabled;
     [ObservableProperty] private bool _panelStartAtLogin;
     public bool CanConfigureLoginStartup => _loginStartup is not null;
     [ObservableProperty] private int _managedServiceMaxRestartAttempts = 3;
@@ -392,6 +459,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             ManagedServiceCategory = value?.Category ?? "Other";
             ManagedServiceAutoRestart = value?.AutoRestart ?? false;
             ManagedServiceStartAtLogin = value?.StartAtLogin ?? false;
+            ManagedServiceConsoleInputEnabled = value?.ConsoleInputEnabled ?? false;
             ManagedServiceMaxRestartAttempts = value?.MaxRestartAttempts ?? 3;
             ManagedServiceHealthCheckUrl = value?.HealthCheckUrl ?? string.Empty;
             ManagedServiceForceStop = value?.ForceStop ?? false;
@@ -518,8 +586,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             var timeout = ManagedServiceStopTimeoutSeconds;
             var environment = ServiceEnvironment.Parse(ManagedServiceEnvironment, ManagedServiceSecretReferences);
             var login = ManagedServiceStartAtLogin;
+            var console = ManagedServiceConsoleInputEnabled;
             await Task.Run(() => _managedServices.UpdateLaunchSettings(selectedId, arguments, directory,
-                category, restart, attempts, health, force, timeout, environment, login));
+                category, restart, attempts, health, force, timeout, environment, login, console));
             RefreshManagedServices();
             SelectedManagedService = ManagedServices.FirstOrDefault(service => service.Id == selectedId);
             LastAction = $"Saved launch settings for {SelectedManagedService?.Name}";
@@ -693,6 +762,7 @@ public sealed class ManagedServiceItemViewModel
         Arguments = snapshot.Profile.Arguments;
         WorkingDirectory = snapshot.Profile.WorkingDirectory;
         IsRunning = snapshot.IsRunning;
+        CanWriteInput = snapshot.CanWriteInput;
         ProcessId = snapshot.ProcessId;
         ProcessStartedUtc = snapshot.Profile.ProcessStartedUtc;
         Status = snapshot.Status;
@@ -704,6 +774,7 @@ public sealed class ManagedServiceItemViewModel
         StartsCategory = startsCategory;
         AutoRestart = snapshot.Profile.AutoRestart;
         StartAtLogin = snapshot.Profile.StartAtLogin;
+        ConsoleInputEnabled = snapshot.Profile.ConsoleInputEnabled;
         MaxRestartAttempts = snapshot.Profile.MaxRestartAttempts;
         HealthCheckUrl = snapshot.Profile.HealthCheckUrl;
         ForceStop = snapshot.Profile.ForceStop;
@@ -720,6 +791,7 @@ public sealed class ManagedServiceItemViewModel
     public string Arguments { get; }
     public string WorkingDirectory { get; }
     public bool IsRunning { get; }
+    public bool CanWriteInput { get; }
     public int? ProcessId { get; }
     public DateTimeOffset? ProcessStartedUtc { get; }
     public string Status { get; }
@@ -729,6 +801,7 @@ public sealed class ManagedServiceItemViewModel
     public bool StartsCategory { get; }
     public bool AutoRestart { get; }
     public bool StartAtLogin { get; }
+    public bool ConsoleInputEnabled { get; }
     public int MaxRestartAttempts { get; }
     public string HealthCheckUrl { get; }
     public bool ForceStop { get; }
@@ -746,6 +819,7 @@ public sealed class HostItemViewModel
     public HostItemViewModel(HostSnapshot snapshot, bool startsCategory = false)
     {
         Id = snapshot.Id; Name = snapshot.Name; Environment = snapshot.Environment; Address = snapshot.Address;
+        SessionId = snapshot.SessionId; SupportsConsoleInput = snapshot.SupportsConsoleInput;
         CpuPercent = snapshot.CpuPercent; Memory = $"{snapshot.MemoryMb:N0} MB";
         RequestRate = $"{snapshot.RequestsPerMinute:N0} rpm"; ErrorRate = $"{snapshot.ErrorRatePercent:N2}%";
         Version = snapshot.Version; Health = snapshot.Health; Uptime = FormatUptime(snapshot.UptimeSeconds);
@@ -771,6 +845,8 @@ public sealed class HostItemViewModel
     public string Status { get; }
     public string StatusColor { get; }
     public string LastSeen { get; }
+    public string? SessionId { get; }
+    public bool SupportsConsoleInput { get; }
     public string Category { get; }
     public bool StartsCategory { get; }
 
