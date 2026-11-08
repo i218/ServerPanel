@@ -6,7 +6,10 @@ using ServerPanel.App.Models;
 namespace ServerPanel.App.Services;
 
 public enum OutputSeverity { Unknown, Debug, Info, Warning, Error }
-public sealed record FormattedOutputLine(string Symbol, string Text, string Color, string Source, OutputSeverity Severity);
+public sealed record FormattedOutputLine(string Symbol, string Text, string Color, string Source, OutputSeverity Severity, int Count = 1)
+{
+    public string RepeatLabel => Count > 1 ? $"×{Count}" : "";
+}
 public sealed record FormattedOutputGroup(string Timestamp, string Color, string Symbol, IReadOnlyList<FormattedOutputLine> Lines);
 
 /// <summary>Presentation only. Raw records remain unchanged; no terminal escapes or markup are executed.</summary>
@@ -24,10 +27,31 @@ public static class OutputFormatter
         var lines = new List<FormattedOutputLine>();
         DateTime? second = null;
         var worst = OutputSeverity.Unknown;
+        FormattedOutputLine? pending = null;
+        DateTime first = default, last = default;
+        var count = 0;
         void Flush()
         {
             if (second is null) return;
             result.Add(new FormattedOutputGroup(second.Value.ToString("HH:mm:ss", CultureInfo.InvariantCulture), Color(worst), Symbol(worst, "log"), lines.ToArray()));
+            lines.Clear(); second = null; worst = OutputSeverity.Unknown;
+        }
+        void FlushRun()
+        {
+            if (pending is null) return;
+            var startSecond = new DateTime(first.Ticks - first.Ticks % TimeSpan.TicksPerSecond);
+            var endSecond = new DateTime(last.Ticks - last.Ticks % TimeSpan.TicksPerSecond);
+            if (count > 1 && startSecond != endSecond)
+            {
+                Flush();
+                var format = first.Date == last.Date ? "HH:mm:ss" : "dd.MM.yyyy HH:mm:ss";
+                var range = first.ToString(format, CultureInfo.InvariantCulture) + " – " + last.ToString(format, CultureInfo.InvariantCulture);
+                result.Add(new FormattedOutputGroup(range, pending.Color, pending.Symbol, [pending with { Count = count }]));
+                return;
+            }
+            if (second != startSecond) { Flush(); second = startSecond; }
+            worst = (OutputSeverity)Math.Max((int)worst, (int)pending.Severity);
+            lines.Add(pending with { Count = count });
         }
         foreach (var record in records)
         {
@@ -52,14 +76,17 @@ public static class OutputFormatter
             var transport = Source.Match(text);
             if (transport.Success) { source = transport.Groups["source"].Value.ToLowerInvariant(); text = text[transport.Length..]; }
             var severity = DetectSeverity(text, source);
-            var currentSecond = new DateTime(time.Ticks - time.Ticks % TimeSpan.TicksPerSecond);
-            if (second != currentSecond)
+            var line = new FormattedOutputLine(Symbol(severity, source), text, Color(severity), source, severity);
+            if (pending == line && time >= last)
             {
-                Flush(); lines.Clear(); worst = OutputSeverity.Unknown; second = currentSecond;
+                last = time;
+                count++;
+                continue;
             }
-            worst = (OutputSeverity)Math.Max((int)worst, (int)severity);
-            lines.Add(new FormattedOutputLine(Symbol(severity, source), text, Color(severity), source, severity));
+            FlushRun();
+            pending = line; first = last = time; count = 1;
         }
+        FlushRun();
         Flush();
         return result;
     }

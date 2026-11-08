@@ -385,14 +385,15 @@
                             <ItemsControl ItemsSource="{Binding OutputGroups}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="services:FormattedOutputGroup">
-                                        <Grid ColumnDefinitions="90,*" Margin="0,0,0,6">
-                                            <SelectableTextBlock Text="{Binding Timestamp}" Foreground="{Binding Color}" FontFamily="Consolas,monospace" FontSize="12" ToolTip.Tip="Timestamp color: highest log level in this second"/>
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,0,0,6">
+                                            <SelectableTextBlock Text="{Binding Timestamp}" MinWidth="82" MaxWidth="180" TextWrapping="Wrap" Foreground="{Binding Color}" FontFamily="Consolas,monospace" FontSize="12" ToolTip.Tip="Time or first–last occurrence. Color: highest level in this group."/>
                                             <ItemsControl Grid.Column="1" ItemsSource="{Binding Lines}">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="services:FormattedOutputLine">
-                                                        <Grid ColumnDefinitions="22,*">
+                                                        <Grid ColumnDefinitions="22,Auto,*" ColumnSpacing="6">
                                                             <TextBlock Text="{Binding Symbol}" Foreground="{Binding Color}" ToolTip.Tip="{Binding Source}" FontFamily="Consolas,monospace" FontSize="12"/>
-                                                            <SelectableTextBlock Grid.Column="1" Text="{Binding Text}" FontFamily="Consolas,monospace" FontSize="12"/>
+                                                            <TextBlock Grid.Column="1" Text="{Binding RepeatLabel}" Foreground="{Binding Color}" FontFamily="Consolas,monospace" FontSize="12" ToolTip.Tip="Identical consecutive records in the current output tail"/>
+                                                            <SelectableTextBlock Grid.Column="2" Text="{Binding Text}" FontFamily="Consolas,monospace" FontSize="12"/>
                                                         </Grid>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>

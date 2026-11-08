@@ -138,6 +138,24 @@ public sealed class LatestOutputTests
         finally { SqliteConnection.ClearAllPools(); Directory.Delete(directory, true); }
     }
 
+    [Fact]
+    public void ViewModelUpdatesRepeatCountWhileKeepingRawOutputComplete() => Run(false, (registry, _, _) =>
+    {
+        registry.RecordHeartbeat("host", new HeartbeatRequest("Host"));
+        registry.RecordOutput("host", new OutputBatchRequest([new("Saving finish"), new("Saving finish")]));
+        using var manager = new ManagedServiceManager(null);
+        using var model = new MainWindowViewModel(registry, manager, startStatusTimer: false);
+        model.SelectedHost = new HostItemViewModel(registry.GetHost("host")!);
+        model.DetailsTabIndex = 1;
+        Assert.Equal(2, Assert.Single(Assert.Single(model.OutputGroups).Lines).Count);
+        registry.RecordOutput("host", new OutputBatchRequest([new("Saving finish")]));
+        model.DetailsTabIndex = 0;
+        model.DetailsTabIndex = 1;
+        Assert.Equal(3, Assert.Single(Assert.Single(model.OutputGroups).Lines).Count);
+        Assert.Equal(3, model.OutputText.Split("Saving finish").Length - 1);
+        Assert.Equal(3, registry.GetOutput("host").Count);
+    });
+
     private static void Run(bool persistent, Action<HostRegistry, SqlitePanelStore?, string> test)
     {
         var directory = Path.Combine(Path.GetTempPath(), "ServerPanel.Tests", Guid.NewGuid().ToString("N"));

@@ -8,6 +8,7 @@ ServerPanel is intended for small services on one machine: bots, websites, backg
 
 ## Features
 
+- Consecutive duplicate output stacks with first–last time and repeat count; raw logs remain intact.
 - Grouped/color-coded output and explicit console input for locally started services and opt-in clients. [Console protocol and limitations](docs/инструкции/консольный-ввод.md).
 - Automatic updates from public GitHub Releases: SHA-256 verification, database backup and tray-only unattended installation. [Details and recovery](docs/auto-update.md).
 - A dashboard with `ONLINE / STALE / OFFLINE` status indicators.

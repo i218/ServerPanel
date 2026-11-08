@@ -85,4 +85,87 @@ public sealed class OutputFormatterTests
 
     [Fact]
     public void EmptyOutputIsEmpty() => Assert.Empty(OutputFormatter.Format([]));
+
+    [Fact]
+    public void RepeatedSavingFinishSpansHoursWithExactCountAndUnchangedRawRecords()
+    {
+        var records = Enumerable.Range(0, 50).Select(i => Line("Saving finish", "stdout", i * 22 * 60 * 1000)).ToArray();
+        var group = Assert.Single(OutputFormatter.Format(records));
+        var line = Assert.Single(group.Lines);
+        Assert.Equal(50, line.Count);
+        Assert.Equal("×50", line.RepeatLabel);
+        Assert.Equal("Saving finish", line.Text);
+        var first = records[0].RecordedAtUtc.ToLocalTime();
+        var last = records[^1].RecordedAtUtc.ToLocalTime();
+        var format = first.Date == last.Date ? "HH:mm:ss" : "dd.MM.yyyy HH:mm:ss";
+        Assert.Equal(first.ToString(format) + " – " + last.ToString(format), group.Timestamp);
+        Assert.Equal(50, records.Length);
+        Assert.All(records, record => Assert.Equal("Saving finish", record.Text));
+    }
+
+    [Fact]
+    public void AChangedLineBreaksTheStackWithoutReordering()
+    {
+        var groups = OutputFormatter.Format([Line("heartbeat"), Line("heartbeat", offsetMs: 1000), Line("ERROR: failed", offsetMs: 2000), Line("heartbeat", offsetMs: 3000), Line("heartbeat", offsetMs: 4000)]);
+        Assert.Equal(3, groups.Count);
+        Assert.Equal(new[] { 2, 1, 2 }, groups.SelectMany(g => g.Lines).Select(l => l.Count));
+        Assert.Equal("#FF6B7A", groups[1].Color);
+    }
+
+    [Fact]
+    public void WrappedTimestampsAreExcludedFromRepeatIdentity()
+    {
+        var group = Assert.Single(OutputFormatter.Format([Line("[02:32:02.100] [stdout] Saving finish"), Line("[02:54:02.900] [stdout] Saving finish")]));
+        Assert.Equal("02:32:02 – 02:54:02", group.Timestamp);
+        Assert.Equal(2, Assert.Single(group.Lines).Count);
+    }
+
+    [Fact]
+    public void RepeatsWithinOneSecondPreserveTheGroupsWorstLevel()
+    {
+        var group = Assert.Single(OutputFormatter.Format([Line("INFO: ready"), Line("INFO: ready", offsetMs: 300), Line("ERROR: failed", offsetMs: 500)]));
+        Assert.Equal(2, group.Lines.Count);
+        Assert.Equal(2, group.Lines[0].Count);
+        Assert.Equal("#FF6B7A", group.Color);
+        Assert.Equal("", group.Lines[1].RepeatLabel);
+    }
+
+    [Theory]
+    [InlineData("same", "stderr")]
+    [InlineData("Same", "stdout")]
+    [InlineData("same ", "stdout")]
+    public void StreamCaseAndWhitespaceChangesAreNotMerged(string secondText, string secondStream)
+    {
+        var groups = OutputFormatter.Format([Line("same", "stdout"), Line(secondText, secondStream, 1000)]);
+        Assert.Equal(2, groups.Count);
+        Assert.All(groups.SelectMany(g => g.Lines), line => Assert.Equal(1, line.Count));
+    }
+
+    [Fact]
+    public void AStackDoesNotStealOtherLinesTimestamp()
+    {
+        var groups = OutputFormatter.Format([Line("other"), Line("repeat", offsetMs: 100), Line("repeat", offsetMs: 1500), Line("after", offsetMs: 1600)]);
+        Assert.Equal(3, groups.Count);
+        Assert.Equal(new[] { "other", "repeat", "after" }, groups.SelectMany(g => g.Lines).Select(l => l.Text));
+        Assert.Equal(2, groups[1].Lines[0].Count);
+    }
+
+    [Fact]
+    public void MidnightRangesIncludeBothDatesAndBackwardsTimeBreaksStack()
+    {
+        var a = new OutputLine(1, "stdout", "same", new DateTimeOffset(2026, 11, 8, 12, 0, 0, TimeSpan.Zero));
+        var b = a with { Sequence = 2, RecordedAtUtc = a.RecordedAtUtc.AddDays(1) };
+        var group = Assert.Single(OutputFormatter.Format([a, b]));
+        Assert.Contains(a.RecordedAtUtc.ToLocalTime().ToString("dd.MM.yyyy"), group.Timestamp);
+        Assert.Contains(b.RecordedAtUtc.ToLocalTime().ToString("dd.MM.yyyy"), group.Timestamp);
+        Assert.Equal(2, OutputFormatter.Format([b, a]).Count);
+    }
+
+    [Fact]
+    public void RepeatCountOnlyCoversTheRetainedTail()
+    {
+        var records = Enumerable.Range(0, 501).Select(i => Line("heartbeat", offsetMs: i * 1000)).ToArray();
+        var tail = records.TakeLast(LatestOutput.Capacity).ToArray();
+        Assert.Equal(500, Assert.Single(Assert.Single(OutputFormatter.Format(tail)).Lines).Count);
+    }
 }
