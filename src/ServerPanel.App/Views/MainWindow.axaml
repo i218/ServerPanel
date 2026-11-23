@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:ServerPanel.App.ViewModels"
         xmlns:services="using:ServerPanel.App.Services"
+        xmlns:views="using:ServerPanel.App.Views"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="780"
@@ -381,29 +382,8 @@
                             <TextBlock Text="Output/input may contain secrets. Input is sent only when you press Enter or Send; never inferred from log text." Foreground="#71839C" FontSize="10" TextWrapping="Wrap"/>
                             <CheckBox Content="Raw output (select/copy)" IsChecked="{Binding ShowRawOutput, Mode=TwoWay}"/>
                         </StackPanel>
-                        <ScrollViewer Grid.Row="1" IsVisible="{Binding !ShowRawOutput}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
-                            <ItemsControl ItemsSource="{Binding OutputGroups}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="services:FormattedOutputGroup">
-                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,0,0,6">
-                                            <SelectableTextBlock Text="{Binding Timestamp}" MinWidth="82" MaxWidth="180" TextWrapping="Wrap" Foreground="{Binding Color}" FontFamily="Consolas,monospace" FontSize="12" ToolTip.Tip="Time or first–last occurrence. Color: highest level in this group."/>
-                                            <ItemsControl Grid.Column="1" ItemsSource="{Binding Lines}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate x:DataType="services:FormattedOutputLine">
-                                                        <Grid ColumnDefinitions="22,Auto,*" ColumnSpacing="6">
-                                                            <TextBlock Text="{Binding Symbol}" Foreground="{Binding Color}" ToolTip.Tip="{Binding Source}" FontFamily="Consolas,monospace" FontSize="12"/>
-                                                            <TextBlock Grid.Column="1" Text="{Binding RepeatLabel}" Foreground="{Binding Color}" FontFamily="Consolas,monospace" FontSize="12" ToolTip.Tip="Identical consecutive records in the current output tail"/>
-                                                            <SelectableTextBlock Grid.Column="2" Text="{Binding Text}" FontFamily="Consolas,monospace" FontSize="12"/>
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </Grid>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                        <TextBox Grid.Row="1" IsVisible="{Binding ShowRawOutput}" Text="{Binding OutputText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="Consolas,monospace" FontSize="12" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
+                        <views:LogConsole Grid.Row="1" Groups="{Binding OutputGroups}" Records="{Binding OutputRecords}"
+                                          RawText="{Binding OutputText}" ShowRaw="{Binding ShowRawOutput}" ContextKey="{Binding ConsoleContextKey}"/>
                         <StackPanel Grid.Row="2" Spacing="6">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                 <TextBox Text="{Binding ConsoleInputText, Mode=TwoWay}" PlaceholderText="Console input (one line)" MaxLength="2000" IsEnabled="{Binding CanSendConsoleInput}" KeyDown="ConsoleInputKeyDown"/>

@@ -8,6 +8,8 @@ namespace ServerPanel.App.Services;
 public enum OutputSeverity { Unknown, Debug, Info, Warning, Error }
 public sealed record FormattedOutputLine(string Symbol, string Text, string Color, string Source, OutputSeverity Severity, int Count = 1)
 {
+    public long FirstSequence { get; init; }
+    public long LastSequence { get; init; }
     public string RepeatLabel => Count > 1 ? $"×{Count}" : "";
 }
 public sealed record FormattedOutputGroup(string Timestamp, string Color, string Symbol, IReadOnlyList<FormattedOutputLine> Lines);
@@ -30,6 +32,7 @@ public static class OutputFormatter
         FormattedOutputLine? pending = null;
         DateTime first = default, last = default;
         var count = 0;
+        long firstSequence = 0, lastSequence = 0;
         void Flush()
         {
             if (second is null) return;
@@ -46,12 +49,12 @@ public static class OutputFormatter
                 Flush();
                 var format = first.Date == last.Date ? "HH:mm:ss" : "dd.MM.yyyy HH:mm:ss";
                 var range = first.ToString(format, CultureInfo.InvariantCulture) + " – " + last.ToString(format, CultureInfo.InvariantCulture);
-                result.Add(new FormattedOutputGroup(range, pending.Color, pending.Symbol, [pending with { Count = count }]));
+                result.Add(new FormattedOutputGroup(range, pending.Color, pending.Symbol, [pending with { Count = count, FirstSequence = firstSequence, LastSequence = lastSequence }]));
                 return;
             }
             if (second != startSecond) { Flush(); second = startSecond; }
             worst = (OutputSeverity)Math.Max((int)worst, (int)pending.Severity);
-            lines.Add(pending with { Count = count });
+            lines.Add(pending with { Count = count, FirstSequence = firstSequence, LastSequence = lastSequence });
         }
         foreach (var record in records)
         {
@@ -80,11 +83,13 @@ public static class OutputFormatter
             if (pending == line && time >= last)
             {
                 last = time;
+                lastSequence = record.Sequence;
                 count++;
                 continue;
             }
             FlushRun();
             pending = line; first = last = time; count = 1;
+            firstSequence = lastSequence = record.Sequence;
         }
         FlushRun();
         Flush();

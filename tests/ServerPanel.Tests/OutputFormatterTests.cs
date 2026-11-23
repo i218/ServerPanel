@@ -166,6 +166,9 @@ public sealed class OutputFormatterTests
     {
         var records = Enumerable.Range(0, 501).Select(i => Line("heartbeat", offsetMs: i * 1000)).ToArray();
         var tail = records.TakeLast(LatestOutput.Capacity).ToArray();
-        Assert.Equal(500, Assert.Single(Assert.Single(OutputFormatter.Format(tail)).Lines).Count);
+        var line = Assert.Single(Assert.Single(OutputFormatter.Format(tail)).Lines);
+        Assert.Equal(500, line.Count);
+        Assert.Equal(tail[0].Sequence, line.FirstSequence);
+        Assert.Equal(tail[^1].Sequence, line.LastSequence);
     }
 }

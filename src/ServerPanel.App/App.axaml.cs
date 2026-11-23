@@ -19,6 +19,7 @@ public partial class App : Application
     private MainWindowViewModel? _mainViewModel;
     private PanelUpdateViewModel? _updates;
     private bool _isExiting;
+    private TrayWindowController? _trayWindow;
     private readonly WindowsTrayNotifier _notifier = new();
     private readonly Avalonia.Threading.DispatcherTimer _notificationExpiry = new()
     {
@@ -57,6 +58,7 @@ public partial class App : Application
             {
                 DataContext = _mainViewModel,
             };
+            _trayWindow = new TrayWindowController(_mainWindow);
             _updates.PropertyChanged += (_, args) =>
             {
                 if (args.PropertyName == nameof(PanelUpdateViewModel.IsInstalling))
@@ -93,6 +95,7 @@ public partial class App : Application
                 _notificationExpiry.Stop();
                 _notifier.Dispose();
                 _updates.Dispose();
+                _trayWindow.Dispose();
                 _mainViewModel.Dispose();
                 _managedServices.Dispose();
                 _apiServer.DisposeAsync().AsTask().GetAwaiter().GetResult();
@@ -165,12 +168,6 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             desktop.MainWindow = _mainWindow;
 
-        if (!_mainWindow.IsVisible)
-            _mainWindow.Show();
-
-        if (_mainWindow.WindowState == WindowState.Minimized)
-            _mainWindow.WindowState = WindowState.Normal;
-
-        _mainWindow.Activate();
+        _trayWindow?.Show();
     }
 }

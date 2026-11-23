@@ -57,6 +57,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private string _consoleInputStatus = string.Empty;
     [ObservableProperty] private bool _canSendConsoleInput;
     private string? _consoleTarget;
+    public string? ConsoleContextKey => _consoleTarget;
+    [ObservableProperty] private IReadOnlyList<OutputLine> _outputRecords = [];
 
     private void RefreshConsoleTarget()
     {
@@ -66,6 +68,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         if (_consoleTarget != key)
         {
             _consoleTarget = key;
+            OnPropertyChanged(nameof(ConsoleContextKey));
             ConsoleInputText = string.Empty;
             ConsoleInputStatus = string.Empty;
         }
@@ -160,8 +163,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         OutputSummary = lines.Count == 0 ? "No captured output yet · client hosts must send output through the API"
             : $"Latest {lines.Count} / {LatestOutput.Capacity} records · older output is overwritten";
         var text = string.Join(Environment.NewLine, lines.Select(line => $"[{line.RecordedAtUtc.ToLocalTime():HH:mm:ss.fff}] [{line.Stream}] {line.Text}"));
-        if (OutputText != text)
+        if (OutputText != text || !OutputRecords.Select(line => line.Sequence).SequenceEqual(lines.Select(line => line.Sequence)))
         {
+            OutputRecords = lines.ToArray();
             OutputText = text;
             OutputGroups = OutputFormatter.Format(lines);
         }

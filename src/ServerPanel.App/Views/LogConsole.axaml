@@ -1,0 +1,44 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:ServerPanel.App.Views"
+             xmlns:services="using:ServerPanel.App.Services"
+             x:Class="ServerPanel.App.Views.LogConsole" x:Name="Console" x:DataType="views:LogConsole">
+    <Grid ColumnDefinitions="*,20" RowDefinitions="*,20" ColumnSpacing="6" RowSpacing="4">
+        <ScrollViewer x:Name="Viewer" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Hidden" Focusable="True" BringIntoViewOnFocusChange="False">
+            <Grid>
+                <ItemsControl x:Name="FormattedRows" ItemsSource="{Binding #Console.Groups}" IsVisible="{Binding !#Console.ShowRaw}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="services:FormattedOutputGroup">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,0,0,6">
+                                <SelectableTextBlock Text="{Binding Timestamp}" MinWidth="82" MaxWidth="180" TextWrapping="Wrap" Foreground="{Binding Color}" FontFamily="Consolas,monospace" FontSize="12"/>
+                                <ItemsControl Grid.Column="1" ItemsSource="{Binding Lines}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="services:FormattedOutputLine">
+                                            <Grid ColumnDefinitions="22,Auto,*" ColumnSpacing="6" Tag="{Binding}">
+                                                <TextBlock Text="{Binding Symbol}" Foreground="{Binding Color}" ToolTip.Tip="{Binding Source}" FontFamily="Consolas,monospace" FontSize="12"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding RepeatLabel}" Foreground="{Binding Color}" FontFamily="Consolas,monospace" FontSize="12"/>
+                                                <SelectableTextBlock Grid.Column="2" Text="{Binding Text}" FontFamily="Consolas,monospace" FontSize="12"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBox x:Name="RawBox" IsVisible="{Binding #Console.ShowRaw}" Text="{Binding #Console.RawText, Mode=OneWay}"
+                         IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="Consolas,monospace" FontSize="12" LineHeight="18"
+                         Padding="0" BorderThickness="0" ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+            </Grid>
+        </ScrollViewer>
+        <Grid Grid.Column="1" RowDefinitions="20,*,20" RowSpacing="2">
+            <Button x:Name="UpArrow" Content="▴" Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                    ToolTip.Tip="Up: return from end, otherwise first record. Shift+Up: first record."/>
+            <ScrollBar x:Name="VerticalBar" Grid.Row="1" Orientation="Vertical" AllowAutoHide="False" SmallChange="18"/>
+            <Button x:Name="DownArrow" Grid.Row="2" Content="▾" Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                    ToolTip.Tip="Down: return from top, otherwise last record. Shift+Down: last record and follow new output."/>
+        </Grid>
+        <ScrollBar x:Name="HorizontalBar" Grid.Row="1" Orientation="Horizontal" AllowAutoHide="False" SmallChange="18"/>
+        <TextBlock x:Name="FollowingBadge" Grid.Row="1" Grid.Column="1" Text="●" Foreground="#56D69A" HorizontalAlignment="Center" IsVisible="False" ToolTip.Tip="Following latest output"/>
+    </Grid>
+</UserControl>
