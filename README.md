@@ -48,6 +48,8 @@ dotnet run --project src/ServerPanel.App
 
 The application uses the system tray and does not occupy the taskbar. Closing the window hides the panel but leaves its API running. Click the ServerPanel tray icon to show the window again; choose Exit (`Выход`) from its context menu to shut down the panel completely.
 
+Exit removes the tray icon immediately and releases the API/database in the background, with a six-second shutdown deadline. It sends no Stop/Kill commands to managed services. Repeated exit requests share the same shutdown operation.
+
 The API deliberately listens on loopback only. This is a local management panel for applications on the same machine. Do not expose its API to the network.
 
 By default, data is stored in `%LOCALAPPDATA%\ServerPanel\serverpanel.db`. Heartbeat history and delivered command history are retained for 30 days. The latest snapshot of each host remains until explicit removal through a future administrative feature.

@@ -19,6 +19,14 @@ public partial class App : Application
     private MainWindowViewModel? _mainViewModel;
     private PanelUpdateViewModel? _updates;
     private bool _isExiting;
+    private bool _exitQueued;
+    private bool _allowLifetimeShutdown;
+    private bool _uiQuiesced;
+    private bool _trayDisposed;
+    private Task _apiStartup = Task.CompletedTask;
+    private Task? _cleanupTask;
+    private readonly object _cleanupGate = new();
+    private PanelShutdownCoordinator? _shutdown;
     private TrayWindowController? _trayWindow;
     private readonly WindowsTrayNotifier _notifier = new();
     private readonly Avalonia.Threading.DispatcherTimer _notificationExpiry = new()
@@ -51,9 +59,9 @@ public partial class App : Application
             _mainViewModel = new MainWindowViewModel(_registry, _managedServices, _configuration.ApiAddress, loginStartup: loginStartup);
             _updates = new PanelUpdateViewModel(_configuration, path => _store.CreateBackup(path),
                 hidden => !_isExiting && (!hidden || _mainWindow is { IsVisible: false }) && !_mainViewModel.HasActiveOperations,
-                () => { _isExiting = true; desktop.Shutdown(); });
+                () => QueueExit(desktop));
             _mainViewModel.Updates = _updates;
-            _ = StartApiAsync(_apiServer, _mainViewModel);
+            _apiStartup = StartApiAsync(_apiServer, _mainViewModel);
             _mainWindow = new MainWindow
             {
                 DataContext = _mainViewModel,
@@ -88,18 +96,27 @@ public partial class App : Application
             };
             _managedServices.AttentionRequired += OnAttentionRequired;
             _managedServices.StartMonitoring();
+            _shutdown = new PanelShutdownCoordinator(
+                async action => await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(action),
+                QuiesceUi, GetCleanupTask,
+                () =>
+                {
+                    HideTrayIcons();
+                    _allowLifetimeShutdown = true;
+                    desktop.Shutdown();
+                }, ReportShutdownError);
             _updates.Start();
+            desktop.ShutdownRequested += (_, args) =>
+            {
+                if (_allowLifetimeShutdown) return;
+                args.Cancel = true;
+                QueueExit(desktop);
+            };
             desktop.Exit += (_, _) =>
             {
-                _managedServices.AttentionRequired -= OnAttentionRequired;
-                _notificationExpiry.Stop();
-                _notifier.Dispose();
-                _updates.Dispose();
-                _trayWindow.Dispose();
-                _mainViewModel.Dispose();
-                _managedServices.Dispose();
-                _apiServer.DisposeAsync().AsTask().GetAwaiter().GetResult();
-                _store.Dispose();
+                // Also cover direct lifetime shutdown by the platform. Never block its dispatcher.
+                QuiesceUi();
+                _ = GetCleanupTask();
             };
         }
 
@@ -111,6 +128,7 @@ public partial class App : Application
         try
         {
             await server.StartAsync();
+            if (_isExiting) return;
             viewModel.SetApiState("API online", isHealthy: true);
             if (Program.LoginConfiguration is not null)
                 await Task.Run(_managedServices.StartLoginServices);
@@ -118,7 +136,7 @@ public partial class App : Application
         catch (Exception exception)
         {
             System.Diagnostics.Trace.WriteLine($"ServerPanel API failed to start: {exception}");
-            viewModel.SetApiState("API startup failed", isHealthy: false);
+            if (!_isExiting) viewModel.SetApiState("API startup failed", isHealthy: false);
             TryWriteStartupError(exception);
         }
     }
@@ -155,14 +173,72 @@ public partial class App : Application
 
     private void ExitMenuItemClicked(object? sender, EventArgs eventArgs)
     {
-        _isExiting = true;
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            desktop.Shutdown();
+            QueueExit(desktop);
     }
+
+    private void QueueExit(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        if (_exitQueued) return;
+        _exitQueued = true;
+        // Let the native context-menu callback return before disposing its tray icon/window.
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (_shutdown is not null) _ = _shutdown.RequestAsync();
+            else { _isExiting = true; _allowLifetimeShutdown = true; desktop.Shutdown(); }
+        });
+    }
+
+    private void HideTrayIcons()
+    {
+        if (_trayDisposed) return;
+        _trayDisposed = true;
+        if (TrayIcon.GetIcons(this) is not { } icons) return;
+        foreach (var icon in icons)
+        {
+            try { icon.IsVisible = false; icon.Dispose(); }
+            catch (Exception exception) { ReportShutdownError(exception); }
+        }
+    }
+
+    private void QuiesceUi()
+    {
+        if (_uiQuiesced) return;
+        _uiQuiesced = true;
+        _isExiting = true;
+        void Attempt(Action action) { try { action(); } catch (Exception exception) { ReportShutdownError(exception); } }
+        Attempt(HideTrayIcons);
+        Attempt(() => _managedServices.AttentionRequired -= OnAttentionRequired);
+        Attempt(_managedServices.StopMonitoring);
+        Attempt(_notificationExpiry.Stop);
+        Attempt(_notifier.Dispose);
+        Attempt(() => _updates?.Dispose());
+        Attempt(() => _trayWindow?.Dispose());
+        Attempt(() => _mainViewModel?.Dispose());
+        if (_mainWindow is not null) _mainWindow.IsEnabled = false;
+    }
+
+    private Task GetCleanupTask()
+    {
+        lock (_cleanupGate) return _cleanupTask ??= Task.Run(async () =>
+        {
+            try { await _apiStartup.ConfigureAwait(false); }
+            catch (Exception exception) { ReportShutdownError(exception); }
+            try { if (_apiServer is not null) await _apiServer.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception exception) { ReportShutdownError(exception); }
+            try { _managedServices.Dispose(); }
+            catch (Exception exception) { ReportShutdownError(exception); }
+            try { _store.Dispose(); }
+            catch (Exception exception) { ReportShutdownError(exception); }
+        });
+    }
+
+    private static void ReportShutdownError(Exception exception) =>
+        System.Diagnostics.Trace.WriteLine($"ServerPanel shutdown: {exception}");
 
     private void ShowMainWindow()
     {
-        if (_mainWindow is null)
+        if (_mainWindow is null || _exitQueued || _isExiting)
             return;
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)

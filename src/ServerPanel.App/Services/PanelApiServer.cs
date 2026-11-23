@@ -11,6 +11,8 @@ public sealed class PanelApiServer : IAsyncDisposable
     private readonly HostRegistry _registry;
     private readonly int _port;
     private WebApplication? _application;
+    private readonly SemaphoreSlim _lifecycle = new(1);
+    private bool _disposed;
     public string? ListeningAddress => _application?.Urls.FirstOrDefault();
 
     public PanelApiServer(HostRegistry registry, int port = 5088)
@@ -20,6 +22,17 @@ public sealed class PanelApiServer : IAsyncDisposable
     }
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
+    {
+        await _lifecycle.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            await StartCoreAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally { _lifecycle.Release(); }
+    }
+
+    private async Task StartCoreAsync(CancellationToken cancellationToken)
     {
         if (_application is not null) return;
         var builder = WebApplication.CreateSlimBuilder();
@@ -94,21 +107,34 @@ public sealed class PanelApiServer : IAsyncDisposable
         });
         try
         {
-            await app.StartAsync(cancellationToken);
+            await app.StartAsync(cancellationToken).ConfigureAwait(false);
             _application = app;
         }
         catch
         {
-            await app.DisposeAsync();
+            await app.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }
 
-    public async ValueTask DisposeAsync()
+    // Hosting internals may capture the caller's synchronization context before our first await.
+    public ValueTask DisposeAsync() => new(Task.Run(DisposeCoreAsync));
+
+    private async Task DisposeCoreAsync()
     {
-        if (_application is null) return;
-        await _application.StopAsync();
-        await _application.DisposeAsync();
-        _application = null;
+        await _lifecycle.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+            var app = _application;
+            _application = null;
+            if (app is null) return;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try { await app.StopAsync(deadline.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested) { }
+            finally { await app.DisposeAsync().ConfigureAwait(false); }
+        }
+        finally { _lifecycle.Release(); }
     }
 }

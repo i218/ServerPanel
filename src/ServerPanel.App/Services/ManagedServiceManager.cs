@@ -461,10 +461,15 @@ public sealed class ManagedServiceManager : IDisposable
         NotifyChanged();
     }
 
-    public void Dispose()
+    public void StopMonitoring()
     {
         _disposed = true;
         _shutdown.Cancel();
+    }
+
+    public void Dispose()
+    {
+        StopMonitoring();
         foreach (var process in _processes.Values)
             process.Dispose();
         _processes.Clear();
