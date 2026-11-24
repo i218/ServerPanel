@@ -8,10 +8,20 @@ namespace ServerPanel.Tests;
 public sealed class ShutdownTests
 {
     [Fact]
+    public async Task HeadlessSessionsAlwaysHaveAWorkerToJoin()
+    {
+        for (var i = 0; i < 25; i++)
+        {
+            await using var session = UiTestSession.Start();
+            await session.Dispatch(() => Assert.True(Avalonia.Threading.Dispatcher.UIThread.CheckAccess()), CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public async Task RepeatedExitDrainsOnceAndKeepsUiResponsive()
     {
-        using var session = Avalonia.Headless.HeadlessUnitTestSession.StartNew(typeof(LogConsoleTests.TestBuilder));
-        await session.Dispatch(async () =>
+        await using var session = UiTestSession.Start();
+        await session.Dispatch<bool>(async () =>
         {
             var draining = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -45,6 +55,7 @@ public sealed class ShutdownTests
             Assert.Equal(1, cleanups);
             Assert.Equal(1, finished);
             Assert.Empty(errors);
+            return true;
         }, CancellationToken.None);
     }
 

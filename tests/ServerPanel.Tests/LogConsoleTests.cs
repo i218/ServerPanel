@@ -26,7 +26,7 @@ public sealed class LogConsoleTests
 
     private static async Task Run(Action<Window, LogConsole> test)
     {
-        using var session = HeadlessUnitTestSession.StartNew(typeof(TestBuilder));
+        await using var session = UiTestSession.Start();
         await session.Dispatch(() =>
         {
             var console = new LogConsole { ContextKey = "host/a" };
