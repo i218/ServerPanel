@@ -1,5 +1,7 @@
 # Релизные пакеты
 
+Начиная с 1.18.0 основной скрипт также собирает отдельные `ServerPanel-Relay-<версия>-win-x64` и `ServerPanel-Relay-<версия>-linux-x64`, ZIP и SHA-256. Windows-пакет запускается в smoke-проверке, Linux проверяется в CI перед публикацией. [Настройка](../docs/relay.ru.md).
+
 [English](README.md) | **Русский**
 
 Локальная сборка на Windows с .NET 10 SDK и PowerShell 7:

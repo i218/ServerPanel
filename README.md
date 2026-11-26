@@ -8,6 +8,7 @@ ServerPanel is intended for small services on one machine: bots, websites, backg
 
 ## Features
 
+- Optional standalone Windows/Linux snapshot relay and outbound panel connector for NAT access, independent of direct reading. [Deployment](docs/relay.md).
 - Optional web/Android foundation: authenticated read-only API, platform-neutral connection library and domain/IP/VPN/relay endpoint profiles. [Setup and current boundaries](docs/remote-panel.md).
 - Minimize-to-tray, non-overlapping console scrollbars, return bookmarks and explicit follow-tail scrolling. [Navigation](docs/инструкции/консольный-ввод.md).
 - Consecutive duplicate output stacks with first–last time and repeat count; raw logs remain intact.

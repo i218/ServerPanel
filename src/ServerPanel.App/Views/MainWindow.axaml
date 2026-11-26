@@ -78,6 +78,7 @@
                     <StackPanel Spacing="5">
                         <TextBlock Text="LOCAL API" Classes="label"/>
                         <TextBlock Text="{Binding ApiAddress}" FontSize="11" Foreground="#72D9BA"/>
+                        <TextBlock Text="{Binding RelayStatus}" FontSize="11" Foreground="#72D9BA" TextWrapping="Wrap"/>
                         <TextBlock Text="{Binding ApiStatus}" FontSize="11" Foreground="{Binding ApiStatusColor}"/>
                         <TextBlock Text="{Binding StorageDescription}" FontSize="11" Foreground="#9C91FF" Margin="0,4,0,0"/>
                         <TextBlock Text="{Binding StorageStatus}" FontSize="11" Foreground="#63748D"/>

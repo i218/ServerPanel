@@ -28,14 +28,9 @@ internal static class PanelRemoteApi
             await next(context);
         });
         if (options is null) return;
+        var source = new PanelSnapshotSource(options.InstanceId, registry, services);
         var group = app.MapGroup("/api/v1/panel").RequireCors("PanelRead");
-        group.MapGet("/info", () => new PanelInfo(1, options.InstanceId,
-            typeof(PanelRemoteApi).Assembly.GetName().Version?.ToString(3) ?? "unknown", ["snapshot"]));
-        group.MapGet("/snapshot", () => new PanelSnapshot(options.InstanceId, DateTimeOffset.UtcNow,
-            registry.GetHosts().Select(host => new PanelHost(host.Id, host.Name, host.Category, host.Health,
-                host.LastSeenUtc, host.CpuPercent, host.MemoryMb, host.RequestsPerMinute,
-                host.ErrorRatePercent, host.UptimeSeconds)).ToArray(),
-            services?.GetServices().Select(service => new PanelService(service.Profile.Id, service.Profile.Name,
-                service.Profile.Category, service.IsRunning)).ToArray() ?? []));
+        group.MapGet("/info", source.Info);
+        group.MapGet("/snapshot", source.Capture);
     }
 }

@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\ServerPanel.App\ServerPanel.App.csproj" />
+    <ProjectReference Include="..\..\src\ServerPanel.Relay\ServerPanel.Relay.csproj" />
   </ItemGroup>
 
 </Project>

@@ -57,6 +57,7 @@ jobs:
             releases/ServerPanel-*.zip
             releases/ServerPanel-*.sha256
             releases/notes/*.md
+            tools/smoke-relay.py
 
   publish:
     needs: build
@@ -79,18 +80,28 @@ jobs:
         run: |
           set -euo pipefail
           version="${RELEASE_TAG#v}"
-          archive="package/ServerPanel-${version}-win-x64.zip"
+          archive="package/releases/ServerPanel-${version}-win-x64.zip"
           checksum="${archive}.sha256"
+          assets=("$archive" "$checksum")
           test -f "$archive"
           test -f "$checksum"
-          (cd package && sha256sum --check "ServerPanel-${version}-win-x64.zip.sha256")
+          (cd package/releases && sha256sum --check "ServerPanel-${version}-win-x64.zip.sha256")
+          for runtime in win-x64 linux-x64; do
+            relay="package/releases/ServerPanel-Relay-${version}-${runtime}.zip"
+            test -f "$relay"
+            (cd package/releases && sha256sum --check "ServerPanel-Relay-${version}-${runtime}.zip.sha256")
+            assets+=("$relay" "${relay}.sha256")
+          done
+          unzip -q "package/releases/ServerPanel-Relay-${version}-linux-x64.zip" -d relay-smoke
+          chmod +x "relay-smoke/ServerPanel-Relay-${version}-linux-x64/ServerPanel.Relay"
+          python3 package/tools/smoke-relay.py "relay-smoke/ServerPanel-Relay-${version}-linux-x64/ServerPanel.Relay"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo 'This release already exists; refusing to replace published files.' >&2
             exit 1
           fi
-          notes="package/notes/${RELEASE_TAG}.md"
+          notes="package/releases/notes/${RELEASE_TAG}.md"
           if [ -f "$notes" ]; then
-            gh release create "$RELEASE_TAG" "$archive" "$checksum" --verify-tag --title "ServerPanel ${version}" --notes-file "$notes"
+            gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --title "ServerPanel ${version}" --notes-file "$notes"
           else
-            gh release create "$RELEASE_TAG" "$archive" "$checksum" --verify-tag --title "ServerPanel ${version}" --generate-notes
+            gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --title "ServerPanel ${version}" --generate-notes
           fi

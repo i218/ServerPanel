@@ -10,6 +10,7 @@ namespace ServerPanel.App.ViewModels;
 public partial class MainWindowViewModel : ViewModelBase, IDisposable
 {
     public PanelUpdateViewModel? Updates { get; set; }
+    [ObservableProperty] private string _relayStatus = "Relay disabled";
     private int _activeServiceActions;
     public bool HasActiveOperations => Volatile.Read(ref _activeServiceActions) != 0 ||
         SendConsoleInputCommand.IsRunning ||

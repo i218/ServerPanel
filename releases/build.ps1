@@ -87,3 +87,4 @@ Remove-Item -LiteralPath $releaseStaging
 Write-Host "Release: $releaseDirectory"
 Write-Host "Archive: $releaseZip"
 Write-Host "SHA-256: $releaseHash"
+& (Join-Path $PSScriptRoot 'build-relay.ps1') -Tag $Tag -OutputRoot $OutputRoot

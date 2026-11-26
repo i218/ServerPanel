@@ -15,6 +15,8 @@ public partial class App : Application
     private readonly ManagedServiceManager _managedServices;
     private readonly PanelConfiguration _configuration;
     private PanelApiServer? _apiServer;
+    private PanelRelayController? _relay;
+    private Avalonia.Threading.DispatcherTimer? _relayStatusTimer;
     private MainWindow? _mainWindow;
     private MainWindowViewModel? _mainViewModel;
     private PanelUpdateViewModel? _updates;
@@ -54,10 +56,19 @@ public partial class App : Application
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             _apiServer = new PanelApiServer(_registry, _configuration.ApiPort,
                 PanelRemoteOptions.FromEnvironment(), _managedServices);
+            _relay = PanelRelayController.FromEnvironment(_registry, _managedServices);
+            _relay?.Start();
             var loginStartup = OperatingSystem.IsWindows()
                 ? new WindowsLoginStartup(new CurrentUserLoginStartupEntry(), Environment.ProcessPath ?? "", _configuration)
                 : null;
             _mainViewModel = new MainWindowViewModel(_registry, _managedServices, _configuration.ApiAddress, loginStartup: loginStartup);
+            if (_relay is not null)
+            {
+                _mainViewModel.RelayStatus = "Relay connecting";
+                _relayStatusTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+                _relayStatusTimer.Tick += (_, _) => _mainViewModel.RelayStatus = "Relay: " + string.Join(" / ", _relay.States);
+                _relayStatusTimer.Start();
+            }
             _updates = new PanelUpdateViewModel(_configuration, path => _store.CreateBackup(path),
                 hidden => !_isExiting && (!hidden || _mainWindow is { IsVisible: false }) && !_mainViewModel.HasActiveOperations,
                 () => QueueExit(desktop));
@@ -209,6 +220,8 @@ public partial class App : Application
         _isExiting = true;
         void Attempt(Action action) { try { action(); } catch (Exception exception) { ReportShutdownError(exception); } }
         Attempt(HideTrayIcons);
+        Attempt(() => _relay?.Stop());
+        Attempt(() => _relayStatusTimer?.Stop());
         Attempt(() => _managedServices.AttentionRequired -= OnAttentionRequired);
         Attempt(_managedServices.StopMonitoring);
         Attempt(_notificationExpiry.Stop);
@@ -224,6 +237,8 @@ public partial class App : Application
         lock (_cleanupGate) return _cleanupTask ??= Task.Run(async () =>
         {
             try { await _apiStartup.ConfigureAwait(false); }
+            catch (Exception exception) { ReportShutdownError(exception); }
+            try { if (_relay is not null) await _relay.DisposeAsync().ConfigureAwait(false); }
             catch (Exception exception) { ReportShutdownError(exception); }
             try { if (_apiServer is not null) await _apiServer.DisposeAsync().ConfigureAwait(false); }
             catch (Exception exception) { ReportShutdownError(exception); }

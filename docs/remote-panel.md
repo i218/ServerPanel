@@ -12,9 +12,9 @@ Both deployment modes are optional:
 | --- | --- | --- |
 | Direct | HTTPS domain or literal IPv4/IPv6 | TLS reverse proxy on the panel machine or trusted gateway; routed inbound connectivity |
 | VPN | HTTPS private domain/IP; explicitly permitted private-IP HTTP for native clients | An already connected OS VPN and a proxy/gateway route to the panel |
-| Relay | HTTPS domain/IP of a trusted intermediary | Future relay service and outbound panel connector for NAT traversal |
+| Relay | HTTPS domain/IP of a trusted intermediary | Optional standalone relay and outbound snapshot connector for NAT traversal; [setup](relay.md) |
 
-Route labels describe the endpoint's purpose. The client performs HTTP requests; it does not install/connect a VPN, resolve NAT or create a relay tunnel. Relay addresses are accepted by the profile today, but an actual relay server/outbound connector is **not implemented**. A future relay must expose the same read contract and identity; simply forwarding arbitrary paths of the local API is forbidden.
+Route labels describe the endpoint's purpose. The reader performs HTTP requests; it does not install/connect a VPN. The optional [relay service and outbound connector](relay.md) now implement the same read contract through pushed snapshots. Arbitrary paths of the local API are never forwarded.
 
 The listener remains loopback on the existing configured port (default 5088). No public listener, firewall rule, DNS, VPN, external server or new permanent port is created. The legacy host-agent API remains local and unchanged.
 
@@ -62,13 +62,13 @@ See [connection-profile.example.json](connection-profile.example.json). It conta
 
 Publish **only** the exact `/api/v1/panel/info` and `/api/v1/panel/snapshot` paths (GET/OPTIONS); deny every other upstream path. Forward Authorization and Origin, preserve JSON/status codes, disable caching and request-body logging, apply connection/rate limits and terminate valid TLS. The local `/api/hosts`, `/api/storage`, command polling/ACK and all legacy endpoints have no remote authentication and must never be reachable through a broad proxy rule. Keep loopback connectivity confined to a trusted gateway. This repository does not deploy that gateway.
 
-The future relay will have separate outbound agent authentication and reader authentication, binding each authenticated agent to its installation UUID. Its reader path must return only this projection, never raw Windows profiles or the whole bridge API. A connector must use an explicit opt-in configured relay address with certificate validation and reconnection backoff. Do not embed either credential in the endpoint profile. Decide relay hosting, transport and agent enrollment before implementing the tunnel; no central account system is assumed in this foundation.
+The optional relay uses separate outbound agent and reader keys, binds its publisher to one installation UUID, and serves only this projection. The panel publishes over outbound HTTPS with session fencing, sequence checks and reconnect backoff; stale snapshots become 503 after 30 seconds. See [relay deployment, keys and failure semantics](relay.md). Neither key belongs in the connection profile; no central account system is assumed.
 
 ## Next implementation gates
 
 1. Operator identities/scopes, durable idempotency and an audit trail for remote control; a contract for sanitized log reads with pagination/cursors.
-2. Standalone optional relay + outbound connector; tests for authentication, reconnect, agent identity conflicts and dropped/duplicate frames.
+2. Optional relay + outbound connector are implemented for read snapshots; real production network deployment remains to be verified.
 3. Website and Android clients sharing profile semantics, offline/reconnect UX, credential storage and optional VPN routing. Do not automatically run both direct and relay writes.
-4. Real multi-domain/IP/VPN/NAT/TLS tests and Android/browser verification before declaring remote deployment ready. Current tests cover local HTTP authentication/CORS and simulated failover, not real infrastructure.
+4. Real multi-domain/IP/VPN/NAT/TLS tests and Android/browser verification before declaring remote deployment ready. Current tests include real loopback relay publishing/reading and standalone package smoke checks, not external infrastructure.
 
 Platform guidance: [ASP.NET Core CORS](https://learn.microsoft.com/aspnet/core/security/cors), [Android network security configuration](https://developer.android.com/privacy-and-security/security-config), [Android cleartext risks](https://developer.android.com/privacy-and-security/risks/cleartext-communications).
