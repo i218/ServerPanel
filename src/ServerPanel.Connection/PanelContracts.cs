@@ -7,7 +7,7 @@ public sealed record PanelHost(string Id, string Name, string Category, string H
     double ErrorRatePercent, long UptimeSeconds, string? RuntimeId = null);
 public sealed record PanelService(string Id, string Name, string Category, bool IsRunning, string? RuntimeId = null);
 public sealed record PanelSnapshot(Guid InstanceId, DateTimeOffset CapturedAtUtc,
-    PanelHost[] Hosts, PanelService[] Services, Guid? ControlSessionId = null);
+    PanelHost[] Hosts, PanelService[] Services, Guid? ControlSessionId = null, string? SessionDirectory = null, string? Signature = null);
 
 [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<ConnectionRoute>))]
 public enum ConnectionRoute { Direct, Vpn, Relay }

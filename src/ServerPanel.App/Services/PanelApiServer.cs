@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 using ServerPanel.App.Models;
+using ServerPanel.Security;
+using ServerPanel.Connection;
 
 namespace ServerPanel.App.Services;
 
@@ -14,19 +16,21 @@ public sealed class PanelApiServer : IAsyncDisposable
     private readonly PanelRemoteOptions? _remote;
     private readonly ManagedServiceManager? _services;
     private readonly PanelControlService? _control;
+    private readonly AccountAuthority? _accounts;
     private WebApplication? _application;
     private readonly SemaphoreSlim _lifecycle = new(1);
     private bool _disposed;
     public string? ListeningAddress => _application?.Urls.FirstOrDefault();
 
     public PanelApiServer(HostRegistry registry, int port = 5088, PanelRemoteOptions? remote = null,
-        ManagedServiceManager? services = null, PanelControlService? control = null)
+        ManagedServiceManager? services = null, PanelControlService? control = null, AccountAuthority? accounts = null)
     {
         _registry = registry;
         _port = port;
         _remote = remote;
         _services = services;
         _control = control;
+        _accounts = accounts;
     }
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -54,12 +58,20 @@ public sealed class PanelApiServer : IAsyncDisposable
         builder.Services.AddCors(options => options.AddPolicy("PanelRead", policy =>
         {
             if (_remote is { Origins.Count: > 0 }) policy.WithOrigins(_remote.Origins.ToArray());
-            policy.WithMethods(_remote?.ControlKey is null ? ["GET"] : ["GET", "POST"])
+            policy.WithMethods(_remote?.ControlKey is null && _accounts is null ? ["GET"] : ["GET", "POST"])
                 .WithHeaders("Authorization", "Content-Type").WithExposedHeaders("X-ServerPanel-Instance");
         }));
         var app = builder.Build();
+        new PreAuthLimits().Use(app);
         app.UseCors();
-        PanelRemoteApi.Map(app, _remote, _registry, _services, _control);
+        AccountHttp.UseHeaders(app, _remote?.Origins ?? []);
+        if (_accounts is not null) AccountHttp.Map(app, () => new AccountServerInfo(_accounts.InstanceId, _accounts.OwnerId, _accounts.IssuerPublicKey),
+            submission =>
+            {
+                if (submission.Operation.ReceiptHash != AccountCrypto.Hash(submission.ReceiptToken)) throw new UnauthorizedAccessException();
+                return _accounts.Handle(submission.Operation, "direct");
+            }, _accounts.Receipt, "PanelRead");
+        PanelRemoteApi.Map(app, _remote, _registry, _services, _control, _accounts);
         app.MapGet("/health", () => Results.Ok(new
         {
             status = "ok",

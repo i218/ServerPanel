@@ -7,7 +7,7 @@ namespace ServerPanel.App.Services;
 
 public sealed class SqlitePanelStore : IPanelStore
 {
-    private const int SchemaVersion = 13;
+    private const int SchemaVersion = 14;
     private readonly object _gate = new();
     private readonly string _connectionString;
     private readonly TimeProvider _timeProvider;
@@ -752,6 +752,16 @@ public sealed class SqlitePanelStore : IPanelStore
                 using var compatibility = connection.CreateCommand();
                 compatibility.Transaction = transaction;
                 compatibility.CommandText = "CREATE TABLE IF NOT EXISTS remote_control_compatibility(id INTEGER PRIMARY KEY CHECK(id=1), protocol INTEGER NOT NULL); INSERT OR IGNORE INTO remote_control_compatibility VALUES(1,1); PRAGMA user_version=13;";
+                compatibility.ExecuteNonQuery();
+                transaction.Commit();
+            }
+            if (version <= 13)
+            {
+                // Prevent a downgrade from issuing account-protected commands without proof checks.
+                using var transaction = connection.BeginTransaction();
+                using var compatibility = connection.CreateCommand();
+                compatibility.Transaction = transaction;
+                compatibility.CommandText = "UPDATE remote_control_compatibility SET protocol=2 WHERE id=1; PRAGMA user_version=14;";
                 compatibility.ExecuteNonQuery();
                 transaction.Commit();
             }

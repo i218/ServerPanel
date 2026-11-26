@@ -9,6 +9,15 @@ TestResults/
 *.db-wal
 *.db-shm
 *.db-journal
+*.pem
+*.pem.public.txt
+*.key
+*.pfx
+*.p12
+accounts-profile.json
+accounts-info*.json
+*.db.security/
+/relay.security/
 releases/ServerPanel-*/
 releases/ServerPanel-*.zip
 releases/ServerPanel-*.sha256

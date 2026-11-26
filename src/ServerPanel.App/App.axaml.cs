@@ -17,6 +17,7 @@ public partial class App : Application
     private PanelApiServer? _apiServer;
     private PanelRelayController? _relay;
     private PanelControlService? _control;
+    private ServerPanel.Security.AccountAuthority? _accounts;
     private Avalonia.Threading.DispatcherTimer? _relayStatusTimer;
     private MainWindow? _mainWindow;
     private MainWindowViewModel? _mainViewModel;
@@ -55,16 +56,37 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            if (Environment.GetEnvironmentVariable("SERVERPANEL_CONTROL_TOKEN") is { } controlToken)
+            var ownerKey = Environment.GetEnvironmentVariable("SERVERPANEL_ACCOUNTS_OWNER_KEY");
+            if (ownerKey is null && File.Exists(Path.Combine(_configuration.DatabasePath + ".security", "accounts.db")))
+                throw new InvalidOperationException("This installation uses accounts. Restore its owner-key configuration; refusing to fall back to legacy authentication.");
+            if (ownerKey is not null)
             {
-                _ = new ServerPanel.Connection.BearerKey(controlToken);
+                if (!Guid.TryParse(Environment.GetEnvironmentVariable("SERVERPANEL_INSTANCE_ID"), out var accountInstance) || accountInstance == Guid.Empty)
+                    throw new InvalidOperationException("Stable installation UUID required for accounts.");
+                _accounts = new(Path.Combine(_configuration.DatabasePath + ".security", "accounts.db"), accountInstance, ownerKey);
+            }
+            if (_accounts is not null || Environment.GetEnvironmentVariable("SERVERPANEL_CONTROL_TOKEN") is not null)
+            {
+                if (_accounts is null) _ = new ServerPanel.Connection.BearerKey(Environment.GetEnvironmentVariable("SERVERPANEL_CONTROL_TOKEN")!);
                 if (!Guid.TryParse(Environment.GetEnvironmentVariable("SERVERPANEL_INSTANCE_ID"), out var instanceId) || instanceId == Guid.Empty)
                     throw new InvalidOperationException("A stable installation UUID is required for remote control.");
-                _control = new(new ServerPanel.RemoteControl.ControlJournal(_configuration.DatabasePath + ".control.db", instanceId), _managedServices.ExecuteRemoteControl, _registry);
+                var journalPath = _accounts is null ? _configuration.DatabasePath + ".control.db" : Path.Combine(_configuration.DatabasePath + ".security", "control.db");
+                if (_accounts is not null && !File.Exists(journalPath) && File.Exists(_configuration.DatabasePath + ".control.db"))
+                {
+                    var stagingJournal = journalPath + ".copy-" + Guid.NewGuid().ToString("N");
+                    using var original = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = _configuration.DatabasePath + ".control.db", Pooling = false }.ToString());
+                    original.Open();
+                    using (var target = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = stagingJournal, Pooling = false }.ToString()))
+                    { target.Open(); original.BackupDatabase(target); }
+                    File.Move(stagingJournal, journalPath);
+                }
+                _control = new(new ServerPanel.RemoteControl.ControlJournal(journalPath, instanceId),
+                    request => _managedServices.ExecuteRemoteControl(request, _accounts is null ? null : () => _accounts.VerifyControl(request)), _registry,
+                    _accounts is null ? null : _accounts.VerifyControl, _accounts is null ? null : _accounts.Confirm, _accounts is null ? null : _accounts.AuditCommand);
             }
             _apiServer = new PanelApiServer(_registry, _configuration.ApiPort,
-                PanelRemoteOptions.FromEnvironment(), _managedServices, _control);
-            _relay = PanelRelayController.FromEnvironment(_registry, _managedServices, _control);
+                PanelRemoteOptions.FromEnvironment(), _managedServices, _control, _accounts);
+            _relay = PanelRelayController.FromEnvironment(_registry, _managedServices, _control, _accounts);
             _relay?.Start();
             var loginStartup = OperatingSystem.IsWindows()
                 ? new WindowsLoginStartup(new CurrentUserLoginStartupEntry(), Environment.ProcessPath ?? "", _configuration)
@@ -252,6 +274,8 @@ public partial class App : Application
             try { if (_control is not null) await _control.DisposeAsync().ConfigureAwait(false); }
             catch (Exception exception) { ReportShutdownError(exception); }
             try { if (_apiServer is not null) await _apiServer.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception exception) { ReportShutdownError(exception); }
+            try { _accounts?.Dispose(); }
             catch (Exception exception) { ReportShutdownError(exception); }
             try { _managedServices.Dispose(); }
             catch (Exception exception) { ReportShutdownError(exception); }

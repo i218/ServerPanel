@@ -36,6 +36,7 @@ public sealed partial class PanelConnectionClient
             response.EnsureSuccessStatusCode();
             var result = await response.Content.ReadFromJsonAsync<ControlResult>(deadline.Token).ConfigureAwait(false);
             if (result is null || result.Request != command) throw new JsonException("Command response identity mismatch.");
+            VerifyControlReply(result);
             return result;
         }
         catch (Exception exception) when (exception is OperationCanceledException or JsonException ||
@@ -65,6 +66,7 @@ public sealed partial class PanelConnectionClient
                 var result = await response.Content.ReadFromJsonAsync<ControlResult>(deadline.Token).ConfigureAwait(false);
                 if (result is null || result.Request.RequestId != requestId || result.Request.InstanceId != _profile.InstanceId)
                     throw new InvalidOperationException("Command status identity mismatch.");
+                VerifyControlReply(result);
                 reachable = true;
                 if (best is not null && best.Request != result.Request) throw new InvalidOperationException("Routes disagree about this request payload.");
                 if (best is not null && ControlProtocol.Terminal(best.Status) && ControlProtocol.Terminal(result.Status) && best.Status != result.Status)
@@ -77,5 +79,16 @@ public sealed partial class PanelConnectionClient
         }
         if (!reachable) throw new HttpRequestException("All command status routes are unavailable.", unavailable);
         return best; // Absence is not proof that an unavailable route did not accept the command.
+    }
+    private void VerifyControlReply(ControlResult result)
+    {
+        if (_accountIssuer is null) return;
+        if (result.Confirmation is null)
+        {
+            if (ControlProtocol.Terminal(result.Status)) throw new InvalidOperationException("Terminal command result lacks a panel signature.");
+            return;
+        }
+        if (AccountCrypto.Read<ControlResult>(result.Confirmation, _accountIssuer, "ServerPanel/control-reply/v1") != (result with { Confirmation = null }))
+            throw new InvalidOperationException("Invalid panel command result signature.");
     }
 }

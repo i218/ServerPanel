@@ -2,6 +2,8 @@
 
 [Русский](remote-control.ru.md)
 
+**Account mode 1.20.0:** [invitation-only accounts and signed commands](accounts.md) replace shared reader/operator keys on enabled routes. Shared-key settings below describe legacy mode. Account-mode journals include short-lived session proofs and move into `<main DB>.security/`. The main DB is now schema 14; full backups must preserve all security sidecars.
+
 Available from **1.19.0**, independently opt-in. Works through the loopback direct API behind your HTTPS proxy and through the outbound relay connector. Only existing local profiles and registered hosts can be targeted; no executable paths, shell/console input or settings edits are accepted. The website/APK and production network deployment remain separate work.
 
 ## Keys and durable storage
@@ -17,9 +19,9 @@ For combined direct/relay fallback use the same operator key on those reader-fac
 
 The panel journal is `<panel database path>.control.db`, e.g. `%LOCALAPPDATA%\ServerPanel\serverpanel.db.control.db`. Every route ultimately executes through **this one journal**. The relay has its own durable admission/result journal; snapshots remain ephemeral. Mount a persistent volume for the relay journal. Never delete/reset these files to clear a command, share one journal between different panel UUIDs, or run several independent executors for the same installation. Two processes must not concurrently recover the same panel journal.
 
-Journals keep immutable request IDs/payloads and state/source/time records, not credentials or launch arguments. They retain tombstones instead of automatically pruning IDs; capacity is 100,000 requests, after which new admissions fail with 429. Review/archive safely before capacity is exhausted; do not reuse IDs. Files are not encrypted and need restricted filesystem permissions.
+Journals keep immutable request IDs/payloads and state/source/time records, not launch arguments. Account-mode payloads include short-lived session proofs; treat journals as sensitive. They retain tombstones instead of automatically pruning IDs; capacity is 100,000 requests, after which new admissions fail with 429. Review/archive safely before capacity is exhausted; do not reuse IDs. Files are not encrypted and need restricted filesystem permissions.
 
-The main panel database upgrades to **schema 13**, with a pre-upgrade backup. This compatibility marker prevents old binaries reopening a queue containing one-shot remote commands. The normal panel backup covers the main DB, **not the control sidecar**. For a consistent full backup stop the panel/relay, then copy the main DB, panel control journal and relay control journal together. Restoring an older journal/database or losing the journal invalidates the deduplication evidence: reconcile process/host state manually and use fresh installation/session configuration before new control. Do not downgrade while remote commands are outstanding.
+The main panel database upgrades to **schema 14**, with a pre-upgrade backup. This compatibility marker prevents old binaries reopening a queue containing protected remote commands. The normal panel backup covers the main DB, **not the control/security sidecars**. For a consistent full backup stop the panel/relay, then copy the main DB, security directory, panel control journal and relay control journal together. Restoring an older journal/database or losing the journal invalidates the deduplication evidence: reconcile process/host state manually and use fresh installation/session configuration before new control. Do not downgrade while remote commands are outstanding.
 
 ## HTTP contract
 

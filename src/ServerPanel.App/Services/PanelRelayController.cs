@@ -1,4 +1,5 @@
 using ServerPanel.Connection;
+using ServerPanel.Security;
 
 namespace ServerPanel.App.Services;
 
@@ -15,7 +16,7 @@ public sealed class PanelRelayController : IAsyncDisposable
         Stop();
         await Task.WhenAll(_connectors.Select(connector => connector.DisposeAsync().AsTask())).ConfigureAwait(false);
     }
-    public static PanelRelayController? FromEnvironment(HostRegistry registry, ManagedServiceManager services, PanelControlService? control = null)
+    public static PanelRelayController? FromEnvironment(HostRegistry registry, ManagedServiceManager services, PanelControlService? control = null, AccountAuthority? accounts = null)
     {
         var urls = Environment.GetEnvironmentVariable("SERVERPANEL_RELAY_URLS");
         if (string.IsNullOrWhiteSpace(urls)) return null;
@@ -31,9 +32,10 @@ public sealed class PanelRelayController : IAsyncDisposable
         var allowHttp = Environment.GetEnvironmentVariable("SERVERPANEL_RELAY_ALLOW_PRIVATE_HTTP") == "true";
         var endpoints = addresses.Select(address => new PanelEndpoint(new Uri(address), ConnectionRoute.Relay, allowHttp)).ToArray();
         foreach (var endpoint in endpoints) PanelConnectionClient.ValidateEndpoint(endpoint);
-        var source = new PanelSnapshotSource(instanceId, registry, services, control);
+        var source = new PanelSnapshotSource(instanceId, registry, services, control, accounts);
         return new(endpoints.Select(endpoint => new PanelRelayConnector(endpoint, instanceId, token,
             cancellation => Task.Run(() => { cancellation.ThrowIfCancellationRequested(); return (source.Info(), source.Capture()); }, cancellation),
-            acceptControl: control is null ? null : command => control.Accept(command, "relay"), getControl: control is null ? null : control.Get)).ToArray());
+            acceptControl: control is null ? null : command => control.Accept(command, "relay"), getControl: control is null ? null : control.Get,
+            accountHandler: accounts is null ? null : operation => accounts.Handle(operation, "relay"))).ToArray());
     }
 }

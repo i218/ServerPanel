@@ -13,9 +13,10 @@ public sealed partial class PanelConnectionClient : IDisposable
     private readonly HttpClient _http;
     private readonly TimeSpan _attemptTimeout;
     private int _preferred;
+    private readonly string? _accountIssuer;
 
     public PanelConnectionClient(PanelConnectionProfile profile, Func<string> token,
-        HttpMessageHandler? handler = null, TimeSpan? attemptTimeout = null)
+        HttpMessageHandler? handler = null, TimeSpan? attemptTimeout = null, string? accountIssuerPublicKey = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         if (profile.InstanceId == Guid.Empty || profile.Endpoints is null || profile.Endpoints.Count is < 1 or > 8)
@@ -25,6 +26,8 @@ public sealed partial class PanelConnectionClient : IDisposable
             throw new ArgumentException("Endpoints must be distinct.");
         _profile = profile with { Endpoints = profile.Endpoints.ToArray() };
         _token = token;
+        _accountIssuer = accountIssuerPublicKey;
+        if (_accountIssuer is not null) { using var key = AccountCrypto.OpenPublicKey(_accountIssuer); }
         _attemptTimeout = attemptTimeout ?? TimeSpan.FromSeconds(3);
         if (_attemptTimeout <= TimeSpan.Zero || _attemptTimeout > TimeSpan.FromSeconds(30))
             throw new ArgumentOutOfRangeException(nameof(attemptTimeout));
@@ -81,6 +84,9 @@ public sealed partial class PanelConnectionClient : IDisposable
                 var snapshot = await ReadAsync<PanelSnapshot>(endpoint, "snapshot", deadline.Token).ConfigureAwait(false);
                 if (snapshot.InstanceId != _profile.InstanceId || snapshot.Hosts is null || snapshot.Services is null)
                     throw new InvalidOperationException("Snapshot does not match the connected panel.");
+                if (_accountIssuer is not null && !AccountCrypto.VerifySnapshot(snapshot, _accountIssuer)) throw new InvalidOperationException("Invalid panel snapshot signature.");
+                if (_accountIssuer is not null && (snapshot.CapturedAtUtc < DateTimeOffset.UtcNow.AddSeconds(-30) || snapshot.CapturedAtUtc > DateTimeOffset.UtcNow.AddSeconds(30)))
+                    throw new HttpRequestException("Signed panel snapshot is stale.", null, HttpStatusCode.ServiceUnavailable);
                 Volatile.Write(ref _preferred, index);
                 return snapshot;
             }

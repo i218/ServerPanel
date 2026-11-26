@@ -2,6 +2,8 @@
 
 [Русский](relay.ru.md)
 
+**Accounts in 1.20.0:** follow [account-mode setup](accounts.md) for public access. It adds the pinned panel issuer, invitations and signed commands; shared reader/operator keys below apply only to legacy mode. The agent transport key remains separate and required.
+
 From **1.19.0**, an optional distinct operator key and persistent command journal also enable typed remote control of local profiles/connected hosts. [Configuration, API and at-most-once semantics](remote-control.md). Without that configuration the relay remains read-only.
 
 The standalone .NET 10 relay runs on Windows or Linux. The Windows panel sends sanitized snapshots **outbound** over HTTPS every five seconds. Readers use the existing `/api/v1/panel/info` and `/api/v1/panel/snapshot` contract and the same installation UUID as for direct access. This supports NAT access without an inbound port on the panel machine. Optional control exchanges use the same outbound connection direction; no generic HTTP proxy or remote shell is exposed.

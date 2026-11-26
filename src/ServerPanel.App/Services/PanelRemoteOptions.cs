@@ -47,11 +47,13 @@ public sealed class PanelRemoteOptions
     public static PanelRemoteOptions? FromEnvironment()
     {
         var token = Environment.GetEnvironmentVariable("SERVERPANEL_REMOTE_READ_TOKEN");
+        var accounts = Environment.GetEnvironmentVariable("SERVERPANEL_ACCOUNTS_OWNER_KEY") is not null;
+        if (accounts && string.IsNullOrEmpty(token)) token = AccountCrypto.Secret();
         if (string.IsNullOrEmpty(token)) return null;
         if (!Guid.TryParse(Environment.GetEnvironmentVariable("SERVERPANEL_INSTANCE_ID"), out var instanceId))
             throw new InvalidOperationException("SERVERPANEL_INSTANCE_ID must be a stable UUID when remote reading is enabled.");
         var origins = (Environment.GetEnvironmentVariable("SERVERPANEL_WEB_ORIGINS") ?? "")
             .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return new PanelRemoteOptions(instanceId, token, origins, Environment.GetEnvironmentVariable("SERVERPANEL_CONTROL_TOKEN"));
+        return new PanelRemoteOptions(instanceId, token, origins, accounts ? null : Environment.GetEnvironmentVariable("SERVERPANEL_CONTROL_TOKEN"));
     }
 }

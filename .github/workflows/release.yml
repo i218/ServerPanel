@@ -92,9 +92,18 @@ jobs:
             (cd package/releases && sha256sum --check "ServerPanel-Relay-${version}-${runtime}.zip.sha256")
             assets+=("$relay" "${relay}.sha256")
           done
+          for runtime in win-x64 linux-x64; do
+            tool="package/releases/ServerPanel-SecurityTool-${version}-${runtime}.zip"
+            test -f "$tool"
+            (cd package/releases && sha256sum --check "ServerPanel-SecurityTool-${version}-${runtime}.zip.sha256")
+            assets+=("$tool" "${tool}.sha256")
+          done
           unzip -q "package/releases/ServerPanel-Relay-${version}-linux-x64.zip" -d relay-smoke
           chmod +x "relay-smoke/ServerPanel-Relay-${version}-linux-x64/ServerPanel.Relay"
           python3 package/tools/smoke-relay.py "relay-smoke/ServerPanel-Relay-${version}-linux-x64/ServerPanel.Relay"
+          unzip -q "package/releases/ServerPanel-SecurityTool-${version}-linux-x64.zip" -d tool-smoke
+          chmod +x "tool-smoke/ServerPanel-SecurityTool-${version}-linux-x64/ServerPanel.SecurityTool"
+          "tool-smoke/ServerPanel-SecurityTool-${version}-linux-x64/ServerPanel.SecurityTool" --self-test
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo 'This release already exists; refusing to replace published files.' >&2
             exit 1

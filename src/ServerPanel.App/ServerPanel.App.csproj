@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
-    <Version>1.19.0</Version>
+    <Version>1.20.0</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -32,5 +32,6 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../ServerPanel.Connection/ServerPanel.Connection.csproj" />
     <ProjectReference Include="../ServerPanel.Control/ServerPanel.Control.csproj" />
+    <ProjectReference Include="../ServerPanel.Security/ServerPanel.Security.csproj" />
   </ItemGroup>
 </Project>

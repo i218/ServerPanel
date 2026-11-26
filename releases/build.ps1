@@ -42,6 +42,7 @@ Invoke-ReleaseDotnet -Arguments @('publish', $releaseProject, '-c', 'Release', '
     '-o', $releasePayload)
 
 # Only discard regenerable symbols inside the newly created staging directory.
+& (Join-Path $releaseRoot 'tools/smoke-accounts.ps1') -Executable (Join-Path $releasePayload 'ServerPanel.App.exe')
 Get-ChildItem -LiteralPath $releasePayload -Filter '*.pdb' -File | ForEach-Object { Remove-Item -LiteralPath $_.FullName }
 Copy-Item -LiteralPath (Join-Path $releaseRoot 'README.md'), (Join-Path $releaseRoot 'README.ru.md') -Destination $releasePayload
 $releaseDocsRoot = Join-Path $releasePayload 'docs'
@@ -51,7 +52,7 @@ $releaseDocs = @(& git -c core.quotepath=false -C $releaseRoot ls-files -- docs)
 if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate tracked documentation.' }
 foreach ($releaseDoc in $releaseDocs) {
     if ([IO.Path]::GetExtension($releaseDoc).ToLowerInvariant() -notin @('.md', '.png', '.jpg', '.jpeg', '.svg', '.pdf') -and
-        $releaseDoc -ne 'docs/connection-profile.example.json') { continue }
+        $releaseDoc -notin @('docs/connection-profile.example.json', 'docs/accounts-profile.example.json')) { continue }
     $releaseDocTarget = Join-Path $releasePayload $releaseDoc
     New-Item -ItemType Directory -Path (Split-Path -Parent $releaseDocTarget) -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $releaseRoot $releaseDoc) -Destination $releaseDocTarget
@@ -88,3 +89,4 @@ Write-Host "Release: $releaseDirectory"
 Write-Host "Archive: $releaseZip"
 Write-Host "SHA-256: $releaseHash"
 & (Join-Path $PSScriptRoot 'build-relay.ps1') -Tag $Tag -OutputRoot $OutputRoot
+& (Join-Path $PSScriptRoot 'build-securitytool.ps1') -Tag $Tag -OutputRoot $OutputRoot

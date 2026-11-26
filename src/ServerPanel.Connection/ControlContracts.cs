@@ -1,8 +1,8 @@
 namespace ServerPanel.Connection;
 
 public sealed record ControlRequest(Guid RequestId, Guid InstanceId, Guid PanelSessionId,
-    string ServiceId, string Action, string ExpectedRuntimeId, DateTimeOffset ExpiresAtUtc, string TargetKind = "service");
-public sealed record ControlResult(ControlRequest Request, string Status, string Code, DateTimeOffset UpdatedAtUtc);
+    string ServiceId, string Action, string ExpectedRuntimeId, DateTimeOffset ExpiresAtUtc, string TargetKind = "service", CommandProof? Proof = null);
+public sealed record ControlResult(ControlRequest Request, string Status, string Code, DateTimeOffset UpdatedAtUtc, string? Confirmation = null);
 public sealed record RelayControlExchange(Guid InstanceId, Guid SessionId, ControlResult[] Results);
 public sealed record RelayControlReply(ControlRequest[] Requests);
 

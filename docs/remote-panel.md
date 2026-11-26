@@ -2,6 +2,8 @@
 
 [Русский](remote-panel.ru.md)
 
+**Public access from 1.20.0:** enable [invitation-only device-key accounts](accounts.md), session revocation and signed confirmation. Shared-key settings below describe legacy mode; they cannot bypass account-enabled routes.
+
 Optional **1.19.0 remote control** adds a separate operator key, durable request IDs and typed Start/Stop/Restart for local profiles and connected hosts. See [control setup and retry semantics](remote-control.md). The reader configuration below remains read-only by default.
 
 ## Delivered foundation

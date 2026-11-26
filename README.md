@@ -8,6 +8,7 @@ ServerPanel is intended for small services on one machine: bots, websites, backg
 
 ## Features
 
+- Optional invitation-only device-key accounts, viewer/operator/owner roles, session revocation, personal audit, pre-authentication limits and signed commands/snapshots/results across direct API and relay. [Setup and SecurityTool](docs/accounts.md).
 - Optional direct/relay Start/Stop/Restart for managed profiles and registered hosts, with separate operator credentials, durable deduplication and result lookup. [Remote control](docs/remote-control.md).
 - Optional standalone Windows/Linux snapshot relay and outbound panel connector for NAT access, independent of direct reading. [Deployment](docs/relay.md).
 - Optional web/Android foundation: authenticated read-only API, platform-neutral connection library and domain/IP/VPN/relay endpoint profiles. [Setup and current boundaries](docs/remote-panel.md).
@@ -53,7 +54,7 @@ The application uses the system tray and does not occupy the taskbar. Closing th
 
 Exit removes the tray icon immediately and releases the API/database in the background, with a six-second shutdown deadline. It sends no Stop/Kill commands to managed services. Repeated exit requests share the same shutdown operation.
 
-The API deliberately listens on loopback only. This is a local management panel for applications on the same machine. Do not expose its API to the network.
+The API deliberately listens on loopback only. Keep the legacy host API local. Optional remote access exposes only documented versioned account/panel routes behind HTTPS/VPN; see [accounts](docs/accounts.md).
 
 By default, data is stored in `%LOCALAPPDATA%\ServerPanel\serverpanel.db`. Heartbeat history and delivered command history are retained for 30 days. The latest snapshot of each host remains until explicit removal through a future administrative feature.
 

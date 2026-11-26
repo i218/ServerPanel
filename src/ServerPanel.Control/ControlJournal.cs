@@ -29,6 +29,7 @@ public sealed class ControlJournal
               id TEXT PRIMARY KEY, payload TEXT NOT NULL, status TEXT NOT NULL, code TEXT NOT NULL,
               updated TEXT NOT NULL, source TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS ix_control_status ON control_requests(status);
+            CREATE TABLE IF NOT EXISTS control_signed_results(id TEXT PRIMARY KEY,json TEXT NOT NULL);
             INSERT INTO control_identity(id) SELECT $instance WHERE NOT EXISTS(SELECT 1 FROM control_identity);
             SELECT id FROM control_identity;
             """;
@@ -45,8 +46,15 @@ public sealed class ControlJournal
         command.CommandText = "SELECT payload,status,code,updated FROM control_requests WHERE id=$id";
         command.Parameters.AddWithValue("$id", id.ToString());
         using var reader = command.ExecuteReader();
-        return reader.Read() ? new(JsonSerializer.Deserialize<ControlRequest>(reader.GetString(0))!, reader.GetString(1), reader.GetString(2),
-            DateTimeOffset.Parse(reader.GetString(3), CultureInfo.InvariantCulture)) : null;
+        if (!reader.Read()) return null;
+        var result = new ControlResult(JsonSerializer.Deserialize<ControlRequest>(reader.GetString(0))!, reader.GetString(1), reader.GetString(2),
+            DateTimeOffset.Parse(reader.GetString(3), CultureInfo.InvariantCulture));
+        reader.Dispose();
+        using var signed = db.CreateCommand(); signed.Transaction = transaction;
+        signed.CommandText = "SELECT json FROM control_signed_results WHERE id=$id"; signed.Parameters.AddWithValue("$id", id.ToString());
+        if (signed.ExecuteScalar() is string json && JsonSerializer.Deserialize<ControlResult>(json) is { } confirmed &&
+            confirmed.Request == result.Request && confirmed.Status == result.Status) return confirmed;
+        return result;
     }
     public ControlResult? Get(Guid id) { using var db = Open(); return Read(db, null, id); }
     public ControlResult Accept(ControlRequest request, string source, DateTimeOffset now)
@@ -112,6 +120,18 @@ public sealed class ControlJournal
     {
         var existing = Get(result.Request.RequestId) ?? throw new ArgumentException("Unknown command result.");
         if (Payload(existing.Request) != Payload(result.Request)) throw new ControlConflictException();
+        if (result.Confirmation is not null)
+        {
+            if (!(ControlProtocol.Terminal(result.Status) || result.Status is "Queued" or "Executing" or "HostQueued" or "HostIssued")) throw new ArgumentException("Invalid signed status.");
+            using var db = Open(); using var transaction = db.BeginTransaction();
+            var current = Read(db, transaction, result.Request.RequestId)!;
+            if (ControlProtocol.Terminal(current.Status) && current.Status != result.Status) throw new ControlConflictException();
+            using var signed = db.CreateCommand(); signed.Transaction = transaction;
+            signed.CommandText = "UPDATE control_requests SET status=$status,code=$code,updated=$time WHERE id=$id; INSERT INTO control_signed_results VALUES($id,$json) ON CONFLICT(id) DO UPDATE SET json=excluded.json";
+            signed.Parameters.AddWithValue("$id", result.Request.RequestId.ToString()); signed.Parameters.AddWithValue("$status", result.Status);
+            signed.Parameters.AddWithValue("$code", result.Code); signed.Parameters.AddWithValue("$time", result.UpdatedAtUtc.ToString("O"));
+            signed.Parameters.AddWithValue("$json", JsonSerializer.Serialize(result)); signed.ExecuteNonQuery(); transaction.Commit(); return;
+        }
         if (ControlProtocol.Terminal(existing.Status)) return;
         if (!(ControlProtocol.Terminal(result.Status) || result.Status is "Queued" or "Executing" or "HostQueued" or "HostIssued")) throw new ArgumentException("Invalid command status.");
         var code = result.Status switch { "Succeeded" => "completed", "Failed" => "execution-failed", "Rejected" => "target-rejected",

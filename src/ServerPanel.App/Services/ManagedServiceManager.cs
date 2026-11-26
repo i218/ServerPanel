@@ -231,11 +231,12 @@ public sealed class ManagedServiceManager : IDisposable
         ? $"pid:{snapshot.ProcessId}:{snapshot.Profile.ProcessStartedUtc?.UtcTicks}"
         : "stopped";
 
-    public void ExecuteRemoteControl(ServerPanel.Connection.ControlRequest request)
+    public void ExecuteRemoteControl(ServerPanel.Connection.ControlRequest request) => ExecuteRemoteControl(request, null);
+    public void ExecuteRemoteControl(ServerPanel.Connection.ControlRequest request, Func<bool>? authorize)
     {
         lock (GetServiceGate(request.ServiceId))
         {
-            if (_disposed || request.ExpiresAtUtc <= DateTimeOffset.UtcNow) throw new ControlTargetChangedException();
+            if (_disposed || request.ExpiresAtUtc <= DateTimeOffset.UtcNow || authorize?.Invoke() == false) throw new ControlTargetChangedException();
             var snapshot = GetServiceSnapshot(FindProfile(request.ServiceId));
             if (ControlRuntimeId(snapshot) != request.ExpectedRuntimeId) throw new ControlTargetChangedException();
             switch (request.Action)

@@ -14,6 +14,21 @@ sealed class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--accounts-info")
+        {
+            try
+            {
+                var configuration = Services.PanelConfiguration.FromEnvironment();
+                var instance = Guid.Parse(Environment.GetEnvironmentVariable("SERVERPANEL_INSTANCE_ID") ?? "");
+                using var accounts = new Security.AccountAuthority(System.IO.Path.Combine(configuration.DatabasePath + ".security", "accounts.db"), instance,
+                    Environment.GetEnvironmentVariable("SERVERPANEL_ACCOUNTS_OWNER_KEY") ?? "");
+                using var output = new System.IO.FileStream(System.IO.Path.GetFullPath(args[1]), System.IO.FileMode.CreateNew, System.IO.FileAccess.Write);
+                System.Text.Json.JsonSerializer.Serialize(output, new Connection.AccountServerInfo(instance, accounts.OwnerId, accounts.IssuerPublicKey),
+                    new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web) { WriteIndented = true });
+            }
+            catch { Console.Error.WriteLine("Cannot export account public configuration. Check identity/owner key, DPAPI account and a new output filename."); Environment.ExitCode = 1; }
+            return;
+        }
         if (args.Length == 2 && args[0] == "--apply-update")
         {
             Environment.ExitCode = Services.PanelUpdateInstaller.RunHelperAsync(args[1]).GetAwaiter().GetResult();

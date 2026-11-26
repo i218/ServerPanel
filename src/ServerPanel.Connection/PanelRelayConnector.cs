@@ -20,6 +20,8 @@ public sealed class PanelRelayConnector : IAsyncDisposable
     private readonly Func<ControlRequest, ControlResult>? _acceptControl;
     private readonly Func<Guid, ControlResult?>? _getControl;
     private readonly Dictionary<Guid, ControlRequest> _pendingControl = new();
+    private readonly Func<AccountOperation, AccountReply>? _accountHandler;
+    private readonly Dictionary<Guid, AccountReply> _accountReports = new();
     private readonly object _gate = new();
     private Task? _worker;
     private Task? _dispose;
@@ -29,7 +31,8 @@ public sealed class PanelRelayConnector : IAsyncDisposable
     public PanelRelayConnector(PanelEndpoint endpoint, Guid instanceId, string agentToken,
         Func<CancellationToken, Task<(PanelInfo Info, PanelSnapshot Snapshot)>> capture,
         HttpMessageHandler? handler = null, TimeSpan? interval = null,
-        Func<ControlRequest, ControlResult>? acceptControl = null, Func<Guid, ControlResult?>? getControl = null)
+        Func<ControlRequest, ControlResult>? acceptControl = null, Func<Guid, ControlResult?>? getControl = null,
+        Func<AccountOperation, AccountReply>? accountHandler = null)
     {
         PanelConnectionClient.ValidateEndpoint(endpoint);
         if (instanceId == Guid.Empty) throw new ArgumentException("An installation UUID is required.");
@@ -40,6 +43,7 @@ public sealed class PanelRelayConnector : IAsyncDisposable
         _capture = capture;
         _acceptControl = acceptControl;
         _getControl = getControl;
+        _accountHandler = accountHandler;
         _interval = interval ?? TimeSpan.FromSeconds(5);
         if (_interval <= TimeSpan.Zero || _interval > TimeSpan.FromSeconds(10)) throw new ArgumentOutOfRangeException(nameof(interval));
         _http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false })
@@ -80,6 +84,7 @@ public sealed class PanelRelayConnector : IAsyncDisposable
                     await PostAsync("snapshots", new RelayUpdate(_instanceId, _sessionId, ++sequence,
                         captured.Info, captured.Snapshot), attempt.Token).ConfigureAwait(false);
                     if (_acceptControl is not null) await ExchangeControlAsync(attempt.Token).ConfigureAwait(false);
+                    if (_accountHandler is not null) await ExchangeAccountsAsync(attempt.Token).ConfigureAwait(false);
                     Volatile.Write(ref _state, (int)RelayConnectionState.Online);
                     failures = 0;
                     await Task.Delay(_interval, _shutdown.Token).ConfigureAwait(false);
@@ -171,6 +176,25 @@ public sealed class PanelRelayConnector : IAsyncDisposable
     }
 
     public void Stop() => _shutdown.Cancel();
+    private async Task ExchangeAccountsAsync(CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(_address, "api/v1/relay/accounts"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
+        request.Content = JsonContent.Create(new RelayAccountExchange(_instanceId, _sessionId, _accountReports.Values.Take(4).ToArray()));
+        using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.Gone) throw new RelayRegistrationLostException();
+        if ((int)response.StatusCode is >= 300 and < 400) throw new InvalidOperationException("Relay redirects are not accepted.");
+        response.EnsureSuccessStatusCode();
+        var reply = await response.Content.ReadFromJsonAsync<RelayAccountReply>(cancellationToken)
+            ?? throw new InvalidOperationException("Invalid account exchange.");
+        if (reply.Operations is null || reply.Operations.Length > 4) throw new InvalidOperationException("Oversized account exchange.");
+        _accountReports.Clear();
+        foreach (var operation in reply.Operations)
+        {
+            if (operation is null || operation.InstanceId != _instanceId) throw new InvalidOperationException("Wrong account installation.");
+            _accountReports[operation.Id] = _accountHandler!(operation);
+        }
+    }
     public ValueTask DisposeAsync()
     {
         lock (_gate) return new ValueTask(_dispose ??= DisposeCoreAsync());

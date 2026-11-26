@@ -259,8 +259,10 @@ public sealed class RemoteControlTests
         Assert.Equal("Succeeded", (await client.GetControlStatusAsync(command.RequestId))!.Status);
     }
 
-    [Fact]
-    public void V12UpgradePreservesBackupAndMarksOneShotDeliveryCompatibility()
+    [Theory]
+    [InlineData(12)]
+    [InlineData(13)]
+    public void PreviousRemoteSchemasUpgradeWithBackupAndSignedControlCompatibility(int oldVersion)
     {
         using var directory = new DirectoryFixture();
         var path = directory.PathFor("panel.db");
@@ -269,16 +271,18 @@ public sealed class RemoteControlTests
         {
             db.Open();
             using var command = db.CreateCommand();
-            command.CommandText = "DROP TABLE remote_control_compatibility; PRAGMA user_version=12";
+            command.CommandText = oldVersion == 12 ? "DROP TABLE remote_control_compatibility; PRAGMA user_version=12" : "UPDATE remote_control_compatibility SET protocol=1; PRAGMA user_version=13";
             command.ExecuteNonQuery();
         }
         using var upgraded = new SqlitePanelStore(path);
-        Assert.Single(Directory.GetFiles(Path.Combine(directory.DirectoryPath, "backups"), "before-v12-to-v13-*.db"));
+        Assert.Single(Directory.GetFiles(Path.Combine(directory.DirectoryPath, "backups"), $"before-v{oldVersion}-to-v14-*.db"));
         using var check = new SqliteConnection($"Data Source={path};Pooling=False");
         check.Open();
         using var version = check.CreateCommand();
         version.CommandText = "PRAGMA user_version";
-        Assert.Equal(13L, version.ExecuteScalar());
+        Assert.Equal(14L, version.ExecuteScalar());
+        version.CommandText = "SELECT protocol FROM remote_control_compatibility WHERE id=1";
+        Assert.Equal(2L, version.ExecuteScalar());
     }
 
     private static Task WaitFor(Func<bool> condition) => WaitFor(() => Task.FromResult(condition()));
