@@ -2,7 +2,9 @@
 
 [Русский](relay.ru.md)
 
-The standalone .NET 10 relay runs on Windows or Linux. The Windows panel sends sanitized snapshots **outbound** over HTTPS every five seconds. Readers use the existing `/api/v1/panel/info` and `/api/v1/panel/snapshot` contract and the same installation UUID as for direct access. This works behind NAT without opening an inbound port on the panel machine. It is a read-only relay, not a generic HTTP proxy, remote shell or command tunnel.
+From **1.19.0**, an optional distinct operator key and persistent command journal also enable typed remote control of local profiles/connected hosts. [Configuration, API and at-most-once semantics](remote-control.md). Without that configuration the relay remains read-only.
+
+The standalone .NET 10 relay runs on Windows or Linux. The Windows panel sends sanitized snapshots **outbound** over HTTPS every five seconds. Readers use the existing `/api/v1/panel/info` and `/api/v1/panel/snapshot` contract and the same installation UUID as for direct access. This supports NAT access without an inbound port on the panel machine. Optional control exchanges use the same outbound connection direction; no generic HTTP proxy or remote shell is exposed.
 
 ```text
 Windows panel --outbound HTTPS POST--> Relay <--HTTPS GET-- Website / Android
@@ -52,7 +54,7 @@ Requests have an eight-second budget; regular updates are five seconds apart aft
 
 In the [connection profile](connection-profile.example.json) add the relay HTTPS origin with `route: "Relay"` and the same UUID. Supply its reader key separately. For fallback across direct and relay routes, configure the same reader key on those routes, or provide an appropriate endpoint-aware credential layer in a future client. The present `PanelConnectionClient` uses one reader credential per profile.
 
-The relay has no API for file access, service configuration, command submission, legacy heartbeat/ACK or log scraping. Unknown paths return 404. Publish only:
+The relay has no API for file access, service configuration, legacy heartbeat/ACK or log scraping. Unknown paths return 404. The default reader/publisher allowlist is:
 
 - `POST /api/v1/relay/session`, `/api/v1/relay/snapshots` and `/api/v1/relay/disconnect` for the authenticated outbound agent;
 - `GET/OPTIONS /api/v1/panel/info` and `/api/v1/panel/snapshot` for readers.
@@ -76,4 +78,4 @@ Freshness is measured by the relay's receipt clock, not the panel's wall clock. 
 
 Tests cover actual local HTTP publishing/reading, key separation, CORS, wrong UUID, duplicates/order, freshness, session takeover, reconnection after lost ACK/restart, request limits, shutdown cancellation and stale-relay fallback to a real direct API. Windows and Linux packages are smoke-tested as standalone processes on OS-assigned temporary loopback ports in CI.
 
-No live domain, production NAT/VPN, TLS proxy, Android app or browser UI deployment is claimed by these tests. Remote commands/logs and website/APK remain separate next stages. Relay transport is intentionally restricted to the current read-only contract.
+No live domain, production NAT/VPN, TLS proxy, Android app or browser UI deployment is claimed by these tests. Remote control is optional and separately documented; logs and website/APK remain future stages. Add only the exact command/exchange routes from [remote control](remote-control.md) when enabling it.

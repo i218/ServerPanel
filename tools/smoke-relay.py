@@ -18,7 +18,8 @@ import uuid
 def main():
     executable = Path(sys.argv[1]).resolve(strict=True)
     identity, session = str(uuid.uuid4()), str(uuid.uuid4())
-    agent, reader = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    agent, reader, operator = secrets.token_urlsafe(32), secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    control_session = str(uuid.uuid4())
     environment = {key: value for key, value in os.environ.items()
                    if not key.startswith(("SERVERPANEL_", "ASPNETCORE_"))}
     environment.update(SERVERPANEL_RELAY_INSTANCE_ID=identity,
@@ -26,6 +27,8 @@ def main():
                        SERVERPANEL_RELAY_READ_TOKEN=reader,
                        SERVERPANEL_RELAY_LISTEN_URL="http://127.0.0.1:0")
     with tempfile.TemporaryDirectory(prefix="ServerPanel.Relay.Smoke-") as directory:
+        environment.update(SERVERPANEL_RELAY_CONTROL_TOKEN=operator,
+                           SERVERPANEL_RELAY_CONTROL_DATABASE=str(Path(directory) / "control.db"))
         process = subprocess.Popen([str(executable)], cwd=directory, env=environment,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, encoding="utf-8", errors="replace")
@@ -66,15 +69,30 @@ def main():
             registration = {"instanceId": identity, "sessionId": session}
             assert request("/api/v1/relay/session", reader, registration)[0] == 401
             assert request("/api/v1/relay/session", agent, registration)[0] == 204
-            snapshot = {"instanceId": identity, "capturedAtUtc": "2026-01-01T00:00:00Z", "hosts": [], "services": []}
+            snapshot = {"instanceId": identity, "capturedAtUtc": "2026-01-01T00:00:00Z", "hosts": [],
+                        "services": [{"id": "test", "name": "Test", "category": "Other", "isRunning": False, "runtimeId": "stopped"}],
+                        "controlSessionId": control_session}
             update = {**registration, "sequence": 1,
-                      "info": {"protocolVersion": 1, "instanceId": identity, "version": "smoke", "capabilities": ["snapshot"]},
+                      "info": {"protocolVersion": 1, "instanceId": identity, "version": "smoke", "capabilities": ["snapshot", "service-control"], "controlSessionId": control_session},
                       "snapshot": snapshot}
             assert request("/api/v1/relay/snapshots", agent, update)[0] == 204
             status, body = request("/api/v1/panel/snapshot", reader)
             assert status == 200 and json.loads(body)["instanceId"] == identity
             assert request("/api/v1/panel/snapshot", agent)[0] == 401
             assert request("/api/hosts", reader)[0] == 404
+            command = {"requestId": str(uuid.uuid4()), "instanceId": identity, "panelSessionId": control_session,
+                       "serviceId": "test", "action": "start", "expectedRuntimeId": "stopped",
+                       "expiresAtUtc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 55)), "targetKind": "service"}
+            assert request("/api/v1/panel/commands", reader, command)[0] == 401
+            assert request("/api/v1/panel/commands", operator, command)[0] == 202
+            assert request("/api/v1/panel/commands", operator, command)[0] == 202
+            exchange = {**registration, "results": []}
+            code, data = request("/api/v1/relay/control", agent, exchange)
+            assert code == 200 and [entry["requestId"] for entry in json.loads(data)["requests"]] == [command["requestId"]]
+            exchange["results"] = [{"request": command, "status": "Succeeded", "code": "smoke", "updatedAtUtc": "2026-01-01T00:00:00Z"}]
+            assert request("/api/v1/relay/control", agent, exchange)[0] == 200
+            code, data = request("/api/v1/panel/commands/" + command["requestId"], operator)
+            assert code == 200 and json.loads(data)["status"] == "Succeeded"
         finally:
             if process.poll() is None:
                 process.terminate()  # Only the process created by this smoke check.

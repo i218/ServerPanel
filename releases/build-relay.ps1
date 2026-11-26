@@ -30,7 +30,7 @@ foreach ($relayRuntime in @('win-x64', 'linux-x64')) {
     if ($relayRuntime -eq 'win-x64') {
         & (Join-Path $relayRoot 'tools/smoke-relay.ps1') -Executable (Join-Path $relayPayload $relayExecutable)
     }
-    foreach ($relayDoc in @('relay.md', 'relay.ru.md')) {
+    foreach ($relayDoc in @('relay.md', 'relay.ru.md', 'remote-panel.md', 'remote-panel.ru.md', 'remote-control.md', 'remote-control.ru.md', 'connection-profile.example.json')) {
         Copy-Item -LiteralPath (Join-Path $relayRoot "docs/$relayDoc") -Destination $relayPayload
     }
     @{ version = $relayVersion; tag = $Tag; commit = $relayCommit; dirty = $relayDirty; runtime = $relayRuntime;

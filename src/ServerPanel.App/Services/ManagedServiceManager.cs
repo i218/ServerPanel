@@ -227,6 +227,27 @@ public sealed class ManagedServiceManager : IDisposable
         }
     }
 
+    public static string ControlRuntimeId(ManagedServiceSnapshot snapshot) => snapshot.IsRunning
+        ? $"pid:{snapshot.ProcessId}:{snapshot.Profile.ProcessStartedUtc?.UtcTicks}"
+        : "stopped";
+
+    public void ExecuteRemoteControl(ServerPanel.Connection.ControlRequest request)
+    {
+        lock (GetServiceGate(request.ServiceId))
+        {
+            if (_disposed || request.ExpiresAtUtc <= DateTimeOffset.UtcNow) throw new ControlTargetChangedException();
+            var snapshot = GetServiceSnapshot(FindProfile(request.ServiceId));
+            if (ControlRuntimeId(snapshot) != request.ExpectedRuntimeId) throw new ControlTargetChangedException();
+            switch (request.Action)
+            {
+                case "start": Start(request.ServiceId); break;
+                case "stop": Stop(request.ServiceId); break;
+                case "restart": Restart(request.ServiceId); break;
+                default: throw new ControlTargetChangedException();
+            }
+        }
+    }
+
     private void StartCore(string id)
     {
         var profile = FindProfile(id);

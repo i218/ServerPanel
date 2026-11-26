@@ -1,13 +1,13 @@
 namespace ServerPanel.Connection;
 
 // Platform-neutral wire types: no Avalonia, Windows paths, launch arguments or credentials.
-public sealed record PanelInfo(int ProtocolVersion, Guid InstanceId, string Version, string[] Capabilities);
+public sealed record PanelInfo(int ProtocolVersion, Guid InstanceId, string Version, string[] Capabilities, Guid? ControlSessionId = null);
 public sealed record PanelHost(string Id, string Name, string Category, string Health,
     DateTimeOffset LastSeenUtc, double CpuPercent, double MemoryMb, double RequestsPerMinute,
-    double ErrorRatePercent, long UptimeSeconds);
-public sealed record PanelService(string Id, string Name, string Category, bool IsRunning);
+    double ErrorRatePercent, long UptimeSeconds, string? RuntimeId = null);
+public sealed record PanelService(string Id, string Name, string Category, bool IsRunning, string? RuntimeId = null);
 public sealed record PanelSnapshot(Guid InstanceId, DateTimeOffset CapturedAtUtc,
-    PanelHost[] Hosts, PanelService[] Services);
+    PanelHost[] Hosts, PanelService[] Services, Guid? ControlSessionId = null);
 
 [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<ConnectionRoute>))]
 public enum ConnectionRoute { Direct, Vpn, Relay }

@@ -109,6 +109,23 @@ public sealed class HostRegistry
         .OrderBy(x => x.Category, StringComparer.OrdinalIgnoreCase)
         .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     public HostSnapshot? GetHost(string id) => _hosts.TryGetValue(id, out var host) ? host : null;
+    public Func<string, HostCommand, bool>? RemoteControlDelivery { get; set; }
+    public void EnqueueRemoteControl(ServerPanel.Connection.ControlRequest request)
+    {
+        lock (_commandGate)
+        {
+            var host = GetHost(request.ServiceId);
+            if (host?.SessionId is null || "session:" + host.SessionId != request.ExpectedRuntimeId ||
+                _timeProvider.GetUtcNow() - host.LastSeenUtc > TimeSpan.FromSeconds(30) || request.ExpiresAtUtc <= _timeProvider.GetUtcNow())
+                throw new ControlTargetChangedException();
+            var command = new HostCommand("remote-" + request.RequestId.ToString("N"), request.Action, _timeProvider.GetUtcNow(),
+                ExpiresAtUtc: request.ExpiresAtUtc, TargetSessionId: host.SessionId);
+            if (_store is not null) _store.EnqueueCommand(host.Id, command);
+            else { _commandHistory[command.Id] = command; _commandHosts[command.Id] = host.Id; }
+        }
+    }
+    private bool MayDeliver(string hostId, HostCommand command) => !command.Id.StartsWith("remote-", StringComparison.Ordinal) ||
+        RemoteControlDelivery?.Invoke(hostId, command) == true;
 
     public HostCommand EnqueueCommand(string hostId, string action, string? input = null, string? expectedSessionId = null)
     {
@@ -154,7 +171,7 @@ public sealed class HostRegistry
         if (duration < TimeSpan.FromSeconds(5) || duration > TimeSpan.FromMinutes(10))
             throw new ArgumentOutOfRangeException(nameof(leaseDuration));
         if (_store is not null)
-            return _store.LeaseCommands(hostId, duration, sessionId);
+            return _store.LeaseCommands(hostId, duration, sessionId).Where(command => MayDeliver(hostId, command)).ToArray();
 
         RefreshMemoryCommandSafety();
         if (GetHost(hostId)?.SessionId != sessionId)
@@ -166,7 +183,7 @@ public sealed class HostRegistry
                      .Where(command => _commandHosts.TryGetValue(command.Id, out var commandHost) &&
                                        string.Equals(commandHost, hostId, StringComparison.OrdinalIgnoreCase))
                      .Where(command => command.Status == "Pending" ||
-                                       command.Status == "Leased" && command.LeaseExpiresAtUtc <= now)
+                                       command.Status == "Leased" && command.LeaseExpiresAtUtc <= now && !command.Id.StartsWith("remote-", StringComparison.Ordinal))
                      .OrderBy(command => command.CreatedAtUtc).Take(100))
         {
             var leased = command with
@@ -175,7 +192,7 @@ public sealed class HostRegistry
                 LeaseExpiresAtUtc = now + (leaseDuration ?? TimeSpan.FromSeconds(30)),
                 LeaseToken = Guid.NewGuid().ToString("N"),
             };
-            if (_commandHistory.TryUpdate(command.Id, leased, command))
+            if (_commandHistory.TryUpdate(command.Id, leased, command) && MayDeliver(hostId, leased))
                 result.Add(leased);
         }
         return result;

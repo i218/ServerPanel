@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/ServerPanel.App/ServerPanel.App.csproj" />
     <Project Path="src/ServerPanel.Connection/ServerPanel.Connection.csproj" />
+    <Project Path="src/ServerPanel.Control/ServerPanel.Control.csproj" />
     <Project Path="src/ServerPanel.Relay/ServerPanel.Relay.csproj" />
   </Folder>
   <Folder Name="/tests/">

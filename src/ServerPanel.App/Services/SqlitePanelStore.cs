@@ -7,7 +7,7 @@ namespace ServerPanel.App.Services;
 
 public sealed class SqlitePanelStore : IPanelStore
 {
-    private const int SchemaVersion = 12;
+    private const int SchemaVersion = 13;
     private readonly object _gate = new();
     private readonly string _connectionString;
     private readonly TimeProvider _timeProvider;
@@ -266,7 +266,7 @@ public sealed class SqlitePanelStore : IPanelStore
                     SELECT id, action, created_at_utc, expires_at_utc, target_session_id, input
                     FROM host_commands
                     WHERE host_id = $hostId
-                      AND (status = 'Pending' OR (status = 'Leased' AND lease_expires_at_utc <= $now))
+                      AND (status = 'Pending' OR (status = 'Leased' AND lease_expires_at_utc <= $now AND id NOT LIKE 'remote-%'))
                     ORDER BY created_at_utc, id
                     LIMIT 100;
                     """;
@@ -743,6 +743,16 @@ public sealed class SqlitePanelStore : IPanelStore
                 upgrade.Transaction = transaction;
                 upgrade.CommandText = "ALTER TABLE host_commands ADD COLUMN input TEXT NULL; ALTER TABLE managed_services ADD COLUMN console_input_enabled INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=12;";
                 upgrade.ExecuteNonQuery();
+                transaction.Commit();
+            }
+            if (version <= 12)
+            {
+                // Older binaries must not reopen a queue containing one-shot remote commands.
+                using var transaction = connection.BeginTransaction();
+                using var compatibility = connection.CreateCommand();
+                compatibility.Transaction = transaction;
+                compatibility.CommandText = "CREATE TABLE IF NOT EXISTS remote_control_compatibility(id INTEGER PRIMARY KEY CHECK(id=1), protocol INTEGER NOT NULL); INSERT OR IGNORE INTO remote_control_compatibility VALUES(1,1); PRAGMA user_version=13;";
+                compatibility.ExecuteNonQuery();
                 transaction.Commit();
             }
 

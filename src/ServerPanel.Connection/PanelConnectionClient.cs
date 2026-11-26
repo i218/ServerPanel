@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace ServerPanel.Connection;
 
 /// <summary>Ordered read-only failover. Credentials are supplied separately from the shareable profile.</summary>
-public sealed class PanelConnectionClient : IDisposable
+public sealed partial class PanelConnectionClient : IDisposable
 {
     private readonly PanelConnectionProfile _profile;
     private readonly Func<string> _token;

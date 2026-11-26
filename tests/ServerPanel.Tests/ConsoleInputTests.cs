@@ -223,7 +223,7 @@ public sealed class ConsoleInputTests : IDisposable
         using var migrated = new SqlitePanelStore(path);
         Assert.Null(Assert.Single(migrated.GetCommandHistory("test", 20)).Input);
         Assert.Equal("INFO: preserved", Assert.Single(migrated.GetOutput("host", "test")).Text);
-        Assert.Single(Directory.GetFiles(Path.Combine(_directory, "backups"), "before-v11-to-v12-*.db"));
+        Assert.Single(Directory.GetFiles(Path.Combine(_directory, "backups"), "before-v11-to-v13-*.db"));
     }
 
     public void Dispose() { SqliteConnection.ClearAllPools(); Directory.Delete(_directory, recursive: true); }

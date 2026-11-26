@@ -17,6 +17,9 @@ public sealed class PanelRelayConnector : IAsyncDisposable
     private readonly HttpClient _http;
     private readonly CancellationTokenSource _shutdown = new();
     private readonly TimeSpan _interval;
+    private readonly Func<ControlRequest, ControlResult>? _acceptControl;
+    private readonly Func<Guid, ControlResult?>? _getControl;
+    private readonly Dictionary<Guid, ControlRequest> _pendingControl = new();
     private readonly object _gate = new();
     private Task? _worker;
     private Task? _dispose;
@@ -25,7 +28,8 @@ public sealed class PanelRelayConnector : IAsyncDisposable
 
     public PanelRelayConnector(PanelEndpoint endpoint, Guid instanceId, string agentToken,
         Func<CancellationToken, Task<(PanelInfo Info, PanelSnapshot Snapshot)>> capture,
-        HttpMessageHandler? handler = null, TimeSpan? interval = null)
+        HttpMessageHandler? handler = null, TimeSpan? interval = null,
+        Func<ControlRequest, ControlResult>? acceptControl = null, Func<Guid, ControlResult?>? getControl = null)
     {
         PanelConnectionClient.ValidateEndpoint(endpoint);
         if (instanceId == Guid.Empty) throw new ArgumentException("An installation UUID is required.");
@@ -34,10 +38,12 @@ public sealed class PanelRelayConnector : IAsyncDisposable
         _instanceId = instanceId;
         _token = agentToken;
         _capture = capture;
+        _acceptControl = acceptControl;
+        _getControl = getControl;
         _interval = interval ?? TimeSpan.FromSeconds(5);
         if (_interval <= TimeSpan.Zero || _interval > TimeSpan.FromSeconds(10)) throw new ArgumentOutOfRangeException(nameof(interval));
         _http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false })
-        { Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = 4096 };
+        { Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = 256 * 1024 };
     }
 
     public void Start()
@@ -73,6 +79,7 @@ public sealed class PanelRelayConnector : IAsyncDisposable
                         throw new InvalidOperationException("Local snapshot identity mismatch.");
                     await PostAsync("snapshots", new RelayUpdate(_instanceId, _sessionId, ++sequence,
                         captured.Info, captured.Snapshot), attempt.Token).ConfigureAwait(false);
+                    if (_acceptControl is not null) await ExchangeControlAsync(attempt.Token).ConfigureAwait(false);
                     Volatile.Write(ref _state, (int)RelayConnectionState.Online);
                     failures = 0;
                     await Task.Delay(_interval, _shutdown.Token).ConfigureAwait(false);
@@ -133,10 +140,34 @@ public sealed class PanelRelayConnector : IAsyncDisposable
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
         request.Content = JsonContent.Create(payload);
         using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        if (resource == "snapshots" && response.StatusCode == HttpStatusCode.Gone) throw new RelayRegistrationLostException();
+        if (resource is "snapshots" or "control" && response.StatusCode == HttpStatusCode.Gone) throw new RelayRegistrationLostException();
         if (resource == "session" && response.StatusCode == HttpStatusCode.Conflict) throw new RelaySessionBusyException();
         if ((int)response.StatusCode is >= 300 and < 400) throw new InvalidOperationException("Relay redirects are not accepted.");
         response.EnsureSuccessStatusCode();
+    }
+
+    private async Task ExchangeControlAsync(CancellationToken cancellationToken)
+    {
+        var reports = _pendingControl.Keys.Select(id => _getControl!(id)).Where(result => result is not null).Cast<ControlResult>().ToArray();
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(_address, "api/v1/relay/control"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
+        request.Content = JsonContent.Create(new RelayControlExchange(_instanceId, _sessionId, reports));
+        using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.Gone) throw new RelayRegistrationLostException();
+        if ((int)response.StatusCode is >= 300 and < 400) throw new InvalidOperationException("Relay redirects are not accepted.");
+        response.EnsureSuccessStatusCode();
+        var reply = await response.Content.ReadFromJsonAsync<RelayControlReply>(cancellationToken)
+            ?? throw new InvalidOperationException("Empty relay control reply.");
+        if (reply.Requests is null || reply.Requests.Length > 16 ||
+            reply.Requests.Any(command => !ControlProtocol.Valid(command) || command.InstanceId != _instanceId))
+            throw new InvalidOperationException("Invalid relay command batch.");
+        foreach (var report in reports.Where(result => ControlProtocol.Terminal(result.Status))) _pendingControl.Remove(report.Request.RequestId);
+        foreach (var command in reply.Requests)
+        {
+            if (!_pendingControl.ContainsKey(command.RequestId) && _pendingControl.Count >= 64) continue;
+            _acceptControl!(command);
+            _pendingControl[command.RequestId] = command;
+        }
     }
 
     public void Stop() => _shutdown.Cancel();

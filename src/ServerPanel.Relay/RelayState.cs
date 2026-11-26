@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using ServerPanel.Connection;
+using ServerPanel.RemoteControl;
 
 namespace ServerPanel.Relay;
 
@@ -16,6 +17,39 @@ public sealed class RelayState(RelayOptions options, TimeProvider? timeProvider 
     private long _sequence;
     private byte[]? _digest;
     private RelayUpdate? _latest;
+    private readonly ControlJournal? _commands = options.ControlKey is null ? null : new(options.ControlDatabase!, options.InstanceId);
+
+    public ControlResult QueueControl(ControlRequest request)
+    {
+        if (_commands is null) throw new RelayOfflineException();
+        if (!ControlProtocol.Valid(request)) throw new ArgumentException("Invalid control request.");
+        if (_commands.Get(request.RequestId) is not null) return _commands.Accept(request, "relay", _clock.GetUtcNow());
+        var live = Read() ?? throw new RelayOfflineException();
+        if (live.Info.ControlSessionId != request.PanelSessionId || request.InstanceId != options.InstanceId ||
+            !live.Info.Capabilities.Contains("service-control") ||
+            !(request.TargetKind == "service"
+                ? live.Snapshot.Services.Any(service => service.Id == request.ServiceId && service.RuntimeId == request.ExpectedRuntimeId)
+                : live.Snapshot.Hosts.Any(host => host.Id == request.ServiceId && host.RuntimeId == request.ExpectedRuntimeId)))
+            throw new ControlConflictException();
+        return _commands.Accept(request, "relay", _clock.GetUtcNow());
+    }
+    public ControlResult? GetControl(Guid id) => _commands?.Get(id);
+    public RelayControlReply Exchange(RelayControlExchange exchange)
+    {
+        lock (_gate)
+        {
+            if (exchange is null || exchange.InstanceId != options.InstanceId || exchange.SessionId != _session ||
+                _clock.GetUtcNow() - _sessionSeen >= options.Freshness) throw new RelayOfflineException();
+            if (exchange.Results is null || exchange.Results.Length > 128 || exchange.Results.Any(result => result is null || !ControlProtocol.Valid(result.Request)))
+                throw new ArgumentException("Invalid result batch.");
+            if (_commands is null) return new([]);
+            foreach (var result in exchange.Results) _commands.ApplyAgentResult(result, _clock.GetUtcNow());
+            var commands = _commands.Pending();
+            foreach (var result in commands)
+                _commands.Transition(result.Request.RequestId, "Queued", "Dispatched", "sent-to-panel", _clock.GetUtcNow());
+            return new(commands.Select(result => result.Request).ToArray());
+        }
+    }
 
     public RelayAcceptance Register(RelaySession session)
     {
@@ -93,7 +127,8 @@ public sealed class RelayState(RelayOptions options, TimeProvider? timeProvider 
         static bool Metric(double value, double max = double.MaxValue) => double.IsFinite(value) && value >= 0 && value <= max;
         return update.InstanceId == options.InstanceId && update.SessionId != Guid.Empty && update.Sequence > 0 &&
             update.Info is { ProtocolVersion: 1 } info && info.InstanceId == options.InstanceId && Text(info.Version, 128) &&
-            info.Capabilities is ["snapshot"] && update.Snapshot is { } snapshot && snapshot.InstanceId == options.InstanceId &&
+            (info.Capabilities is ["snapshot"] || info.Capabilities is ["snapshot", "service-control"] && info.ControlSessionId is { } session && session != Guid.Empty) &&
+            update.Snapshot is { } snapshot && snapshot.InstanceId == options.InstanceId && snapshot.ControlSessionId == info.ControlSessionId &&
             snapshot.CapturedAtUtc != default && snapshot.Hosts is { Length: <= 5000 } && snapshot.Services is { Length: <= 5000 } &&
             snapshot.Hosts.All(host => host is not null && Text(host.Id, 128) && Text(host.Name, 256) && Text(host.Category, 64) &&
                 Text(host.Health, 128) && host.LastSeenUtc != default && Metric(host.CpuPercent, 100) && Metric(host.MemoryMb) &&
@@ -101,3 +136,4 @@ public sealed class RelayState(RelayOptions options, TimeProvider? timeProvider 
             snapshot.Services.All(service => service is not null && Text(service.Id, 128) && Text(service.Name, 256) && Text(service.Category, 64));
     }
 }
+public sealed class RelayOfflineException : Exception;

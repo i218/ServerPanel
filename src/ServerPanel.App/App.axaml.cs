@@ -16,6 +16,7 @@ public partial class App : Application
     private readonly PanelConfiguration _configuration;
     private PanelApiServer? _apiServer;
     private PanelRelayController? _relay;
+    private PanelControlService? _control;
     private Avalonia.Threading.DispatcherTimer? _relayStatusTimer;
     private MainWindow? _mainWindow;
     private MainWindowViewModel? _mainViewModel;
@@ -54,9 +55,16 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            if (Environment.GetEnvironmentVariable("SERVERPANEL_CONTROL_TOKEN") is { } controlToken)
+            {
+                _ = new ServerPanel.Connection.BearerKey(controlToken);
+                if (!Guid.TryParse(Environment.GetEnvironmentVariable("SERVERPANEL_INSTANCE_ID"), out var instanceId) || instanceId == Guid.Empty)
+                    throw new InvalidOperationException("A stable installation UUID is required for remote control.");
+                _control = new(new ServerPanel.RemoteControl.ControlJournal(_configuration.DatabasePath + ".control.db", instanceId), _managedServices.ExecuteRemoteControl, _registry);
+            }
             _apiServer = new PanelApiServer(_registry, _configuration.ApiPort,
-                PanelRemoteOptions.FromEnvironment(), _managedServices);
-            _relay = PanelRelayController.FromEnvironment(_registry, _managedServices);
+                PanelRemoteOptions.FromEnvironment(), _managedServices, _control);
+            _relay = PanelRelayController.FromEnvironment(_registry, _managedServices, _control);
             _relay?.Start();
             var loginStartup = OperatingSystem.IsWindows()
                 ? new WindowsLoginStartup(new CurrentUserLoginStartupEntry(), Environment.ProcessPath ?? "", _configuration)
@@ -221,6 +229,7 @@ public partial class App : Application
         void Attempt(Action action) { try { action(); } catch (Exception exception) { ReportShutdownError(exception); } }
         Attempt(HideTrayIcons);
         Attempt(() => _relay?.Stop());
+        Attempt(() => _control?.Stop());
         Attempt(() => _relayStatusTimer?.Stop());
         Attempt(() => _managedServices.AttentionRequired -= OnAttentionRequired);
         Attempt(_managedServices.StopMonitoring);
@@ -239,6 +248,8 @@ public partial class App : Application
             try { await _apiStartup.ConfigureAwait(false); }
             catch (Exception exception) { ReportShutdownError(exception); }
             try { if (_relay is not null) await _relay.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception exception) { ReportShutdownError(exception); }
+            try { if (_control is not null) await _control.DisposeAsync().ConfigureAwait(false); }
             catch (Exception exception) { ReportShutdownError(exception); }
             try { if (_apiServer is not null) await _apiServer.DisposeAsync().ConfigureAwait(false); }
             catch (Exception exception) { ReportShutdownError(exception); }

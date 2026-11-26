@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using ServerPanel.Connection;
 
 namespace ServerPanel.App.Services;
 
@@ -9,8 +10,11 @@ public sealed class PanelRemoteOptions
     private readonly byte[] _tokenHash;
     public Guid InstanceId { get; }
     public IReadOnlyList<string> Origins { get; }
+    public BearerKey? ControlKey { get; }
 
     public PanelRemoteOptions(Guid instanceId, string token, params string[] origins)
+        : this(instanceId, token, origins, null) { }
+    public PanelRemoteOptions(Guid instanceId, string token, string[] origins, string? controlToken)
     {
         if (instanceId == Guid.Empty) throw new ArgumentException("A stable non-empty instance UUID is required.");
         if (token.Length is < 43 or > 512 || token.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_'))
@@ -25,6 +29,11 @@ public sealed class PanelRemoteOptions
         InstanceId = instanceId;
         Origins = Array.AsReadOnly(origins.Distinct(StringComparer.Ordinal).ToArray());
         _tokenHash = SHA256.HashData(Encoding.UTF8.GetBytes(token));
+        if (controlToken is not null)
+        {
+            if (controlToken == token) throw new ArgumentException("Reader and control keys must be distinct.");
+            ControlKey = new(controlToken);
+        }
     }
 
     public bool Authorizes(string authorization)
@@ -43,6 +52,6 @@ public sealed class PanelRemoteOptions
             throw new InvalidOperationException("SERVERPANEL_INSTANCE_ID must be a stable UUID when remote reading is enabled.");
         var origins = (Environment.GetEnvironmentVariable("SERVERPANEL_WEB_ORIGINS") ?? "")
             .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return new PanelRemoteOptions(instanceId, token, origins);
+        return new PanelRemoteOptions(instanceId, token, origins, Environment.GetEnvironmentVariable("SERVERPANEL_CONTROL_TOKEN"));
     }
 }

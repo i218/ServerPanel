@@ -15,7 +15,7 @@ public sealed class PanelRelayController : IAsyncDisposable
         Stop();
         await Task.WhenAll(_connectors.Select(connector => connector.DisposeAsync().AsTask())).ConfigureAwait(false);
     }
-    public static PanelRelayController? FromEnvironment(HostRegistry registry, ManagedServiceManager services)
+    public static PanelRelayController? FromEnvironment(HostRegistry registry, ManagedServiceManager services, PanelControlService? control = null)
     {
         var urls = Environment.GetEnvironmentVariable("SERVERPANEL_RELAY_URLS");
         if (string.IsNullOrWhiteSpace(urls)) return null;
@@ -23,7 +23,7 @@ public sealed class PanelRelayController : IAsyncDisposable
             throw new InvalidOperationException("A stable SERVERPANEL_INSTANCE_ID is required for relay publishing.");
         var token = Environment.GetEnvironmentVariable("SERVERPANEL_RELAY_AGENT_TOKEN") ?? "";
         _ = new BearerKey(token);
-        if (token == Environment.GetEnvironmentVariable("SERVERPANEL_REMOTE_READ_TOKEN"))
+        if (token == Environment.GetEnvironmentVariable("SERVERPANEL_REMOTE_READ_TOKEN") || token == Environment.GetEnvironmentVariable("SERVERPANEL_CONTROL_TOKEN"))
             throw new InvalidOperationException("Relay agent and direct reader keys must be separate.");
         var addresses = urls.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         if (addresses.Length is < 1 or > 8 || addresses.Distinct().Count() != addresses.Length)
@@ -31,8 +31,9 @@ public sealed class PanelRelayController : IAsyncDisposable
         var allowHttp = Environment.GetEnvironmentVariable("SERVERPANEL_RELAY_ALLOW_PRIVATE_HTTP") == "true";
         var endpoints = addresses.Select(address => new PanelEndpoint(new Uri(address), ConnectionRoute.Relay, allowHttp)).ToArray();
         foreach (var endpoint in endpoints) PanelConnectionClient.ValidateEndpoint(endpoint);
-        var source = new PanelSnapshotSource(instanceId, registry, services);
+        var source = new PanelSnapshotSource(instanceId, registry, services, control);
         return new(endpoints.Select(endpoint => new PanelRelayConnector(endpoint, instanceId, token,
-            cancellation => Task.Run(() => { cancellation.ThrowIfCancellationRequested(); return (source.Info(), source.Capture()); }, cancellation))).ToArray());
+            cancellation => Task.Run(() => { cancellation.ThrowIfCancellationRequested(); return (source.Info(), source.Capture()); }, cancellation),
+            acceptControl: control is null ? null : command => control.Accept(command, "relay"), getControl: control is null ? null : control.Get)).ToArray());
     }
 }

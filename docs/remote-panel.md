@@ -2,6 +2,8 @@
 
 [Русский](remote-panel.ru.md)
 
+Optional **1.19.0 remote control** adds a separate operator key, durable request IDs and typed Start/Stop/Restart for local profiles and connected hosts. See [control setup and retry semantics](remote-control.md). The reader configuration below remains read-only by default.
+
 ## Delivered foundation
 
 The Windows panel remains the owner of the processes and SQLite database. `ServerPanel.Connection` is a separate .NET 10 library without Avalonia/Windows dependencies. It contains the versioned JSON types, an endpoint profile and a read-only fallback client suitable for a future .NET Android client or web backend. A JavaScript/Kotlin client can implement the same HTTP contract. Neither a website nor an APK is built in this change.
@@ -34,14 +36,14 @@ The token grants all snapshot reading. It is deliberately unable to submit remot
 
 ## HTTP contract v1
 
-All routes require `Authorization: Bearer <read-token>`. Tokens in query strings and cookies are not supported. Responses use JSON camelCase and `Cache-Control: no-store`. No streaming, caching or write operations are advertised.
+The reading routes below require `Authorization: Bearer <reader-or-operator-token>`. Tokens in query strings and cookies are not supported. Responses use JSON camelCase and `Cache-Control: no-store`. No streaming/caching is advertised; the separate optional command contract requires the operator key.
 
 | Method / path | Response |
 | --- | --- |
 | `GET /api/v1/panel/info` | `{ protocolVersion: 1, instanceId: UUID, version: string, capabilities: ["snapshot"] }` |
 | `GET /api/v1/panel/snapshot` | `{ instanceId: UUID, capturedAtUtc: ISO8601, hosts: [...], services: [...] }` |
 
-Host fields: `id`, `name`, `category`, `health`, `lastSeenUtc`, `cpuPercent`, `memoryMb`, `requestsPerMinute`, `errorRatePercent`, `uptimeSeconds`. Service fields: `id`, `name`, `category`, `isRunning`. The response excludes launch paths/arguments, environment variables, internal host addresses, session IDs, command leases and log contents. Clients derive host connectivity from `lastSeenUtc`; do not equate a health string with current reachability. Authenticated replies also have `X-ServerPanel-Instance`.
+Host fields: `id`, `name`, `category`, `health`, `lastSeenUtc`, `cpuPercent`, `memoryMb`, `requestsPerMinute`, `errorRatePercent`, `uptimeSeconds`. Service fields: `id`, `name`, `category`, `isRunning`. With control enabled, rows additionally expose `runtimeId`, and info/snapshot expose `controlSessionId`; these are preconditions, not credentials. Launch paths/arguments, environment variables, internal host addresses, command lease tokens and log contents are excluded. Clients derive connectivity from `lastSeenUtc`. Authenticated replies also have `X-ServerPanel-Instance`.
 
 Disabled API: 404. Missing/invalid token: 401. Disallowed browser origin: 403. Unsupported write method: 405. CORS permits GET and the Authorization header only for configured origins; CORS is not authentication. Same-origin deployments need no additional allowed origin, while cross-origin browser clients must use `credentials: "omit"` and handle preflight. Do not put the reader token in bundled website source or URL; keep it in memory for the session. Android should store it in OS-protected credential storage.
 
@@ -66,7 +68,7 @@ The optional relay uses separate outbound agent and reader keys, binds its publi
 
 ## Next implementation gates
 
-1. Operator identities/scopes, durable idempotency and an audit trail for remote control; a contract for sanitized log reads with pagination/cursors.
+1. Operator-key control with durable IDs/audit records is implemented; per-user identities and sanitized log reads with cursors remain future work. For enabled control add only the documented [command paths](remote-control.md) to the proxy allowlist.
 2. Optional relay + outbound connector are implemented for read snapshots; real production network deployment remains to be verified.
 3. Website and Android clients sharing profile semantics, offline/reconnect UX, credential storage and optional VPN routing. Do not automatically run both direct and relay writes.
 4. Real multi-domain/IP/VPN/NAT/TLS tests and Android/browser verification before declaring remote deployment ready. Current tests include real loopback relay publishing/reading and standalone package smoke checks, not external infrastructure.

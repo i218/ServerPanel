@@ -1,5 +1,7 @@
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
+using ServerPanel.Connection;
+using ServerPanel.RemoteControl;
 
 namespace ServerPanel.Relay;
 
@@ -19,7 +21,8 @@ public static class RelayHost
         builder.Services.AddCors(cors => cors.AddPolicy("Readers", policy =>
         {
             if (options.Origins.Count > 0) policy.WithOrigins(options.Origins.ToArray());
-            policy.WithMethods("GET").WithHeaders("Authorization").WithExposedHeaders("X-ServerPanel-Instance");
+            policy.WithMethods(options.ControlKey is null ? ["GET"] : ["GET", "POST"])
+                .WithHeaders("Authorization", "Content-Type").WithExposedHeaders("X-ServerPanel-Instance");
         }));
         builder.Services.AddRateLimiter(limits =>
         {
@@ -39,8 +42,12 @@ public static class RelayHost
             var origin = context.Request.Headers.Origin.ToString();
             if (origin.Length != 0 && (agent || !options.Origins.Contains(origin, StringComparer.Ordinal)))
             { context.Response.StatusCode = 403; return; }
-            var key = agent ? options.AgentKey : options.ReaderKey;
-            if (!key.Authorizes(context.Request.Headers.Authorization.ToString()))
+            var authorization = context.Request.Headers.Authorization.ToString();
+            var controller = !agent && options.ControlKey?.Authorizes(authorization) == true;
+            var commandPath = context.Request.Path.StartsWithSegments("/api/v1/panel/commands");
+            var allowed = agent ? options.AgentKey.Authorizes(authorization)
+                : controller || !commandPath && options.ReaderKey.Authorizes(authorization);
+            if (!allowed)
             { context.Response.StatusCode = 401; context.Response.Headers.WWWAuthenticate = "Bearer"; return; }
             context.Response.Headers["X-ServerPanel-Instance"] = options.InstanceId.ToString();
             await next(context);
@@ -50,9 +57,30 @@ public static class RelayHost
         agents.MapPost("/session", (Connection.RelaySession session) => Result(state.Register(session)));
         agents.MapPost("/snapshots", (Connection.RelayUpdate update) => Result(state.Publish(update)));
         agents.MapPost("/disconnect", (Connection.RelaySession session) => Result(state.Disconnect(session)));
+        agents.MapPost("/control", (RelayControlExchange exchange) =>
+        {
+            try { return Results.Ok(state.Exchange(exchange)); }
+            catch (RelayOfflineException) { return Results.StatusCode(410); }
+            catch (ControlConflictException) { return Results.Conflict(); }
+            catch (ArgumentException) { return Results.BadRequest(); }
+        });
         var readers = app.MapGroup("/api/v1/panel").RequireCors("Readers").RequireRateLimiting("readers");
-        readers.MapGet("/info", () => state.Read() is { } update ? Results.Ok(update.Info) : Offline());
-        readers.MapGet("/snapshot", () => state.Read() is { } update ? Results.Ok(update.Snapshot) : Offline());
+        readers.MapGet("/info", () => state.Read() is { } update ? Results.Ok(options.ControlKey is null
+            ? update.Info with { Capabilities = ["snapshot"], ControlSessionId = null } : update.Info) : Offline());
+        readers.MapGet("/snapshot", () => state.Read() is { } update ? Results.Ok(options.ControlKey is null
+            ? update.Snapshot with { ControlSessionId = null } : update.Snapshot) : Offline());
+        if (options.ControlKey is not null)
+        {
+            readers.MapPost("/commands", (ControlRequest request) =>
+            {
+                try { return Results.Json(state.QueueControl(request), statusCode: 202); }
+                catch (RelayOfflineException) { return Offline(); }
+                catch (ControlConflictException) { return Results.Conflict(); }
+                catch (ControlCapacityException) { return Results.StatusCode(429); }
+                catch (ArgumentException) { return Results.BadRequest(); }
+            });
+            readers.MapGet("/commands/{id:guid}", (Guid id) => state.GetControl(id) is { } result ? Results.Ok(result) : Results.NotFound());
+        }
         return app;
     }
 
