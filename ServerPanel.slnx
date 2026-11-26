@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/ServerPanel.App/ServerPanel.App.csproj" />
+    <Project Path="src/ServerPanel.Connection/ServerPanel.Connection.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/ServerPanel.Tests/ServerPanel.Tests.csproj" />

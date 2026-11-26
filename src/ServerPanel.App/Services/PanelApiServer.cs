@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 using ServerPanel.App.Models;
 
@@ -10,15 +11,20 @@ public sealed class PanelApiServer : IAsyncDisposable
 {
     private readonly HostRegistry _registry;
     private readonly int _port;
+    private readonly PanelRemoteOptions? _remote;
+    private readonly ManagedServiceManager? _services;
     private WebApplication? _application;
     private readonly SemaphoreSlim _lifecycle = new(1);
     private bool _disposed;
     public string? ListeningAddress => _application?.Urls.FirstOrDefault();
 
-    public PanelApiServer(HostRegistry registry, int port = 5088)
+    public PanelApiServer(HostRegistry registry, int port = 5088, PanelRemoteOptions? remote = null,
+        ManagedServiceManager? services = null)
     {
         _registry = registry;
         _port = port;
+        _remote = remote;
+        _services = services;
     }
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -43,7 +49,14 @@ public sealed class PanelApiServer : IAsyncDisposable
             else
                 options.ListenLocalhost(_port);
         });
+        builder.Services.AddCors(options => options.AddPolicy("PanelRead", policy =>
+        {
+            if (_remote is { Origins.Count: > 0 }) policy.WithOrigins(_remote.Origins.ToArray());
+            policy.WithMethods("GET").WithHeaders("Authorization").WithExposedHeaders("X-ServerPanel-Instance");
+        }));
         var app = builder.Build();
+        app.UseCors();
+        PanelRemoteApi.Map(app, _remote, _registry, _services);
         app.MapGet("/health", () => Results.Ok(new
         {
             status = "ok",

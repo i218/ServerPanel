@@ -52,7 +52,8 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            _apiServer = new PanelApiServer(_registry, _configuration.ApiPort);
+            _apiServer = new PanelApiServer(_registry, _configuration.ApiPort,
+                PanelRemoteOptions.FromEnvironment(), _managedServices);
             var loginStartup = OperatingSystem.IsWindows()
                 ? new WindowsLoginStartup(new CurrentUserLoginStartupEntry(), Environment.ProcessPath ?? "", _configuration)
                 : null;

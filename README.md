@@ -8,6 +8,7 @@ ServerPanel is intended for small services on one machine: bots, websites, backg
 
 ## Features
 
+- Optional web/Android foundation: authenticated read-only API, platform-neutral connection library and domain/IP/VPN/relay endpoint profiles. [Setup and current boundaries](docs/remote-panel.md).
 - Minimize-to-tray, non-overlapping console scrollbars, return bookmarks and explicit follow-tail scrolling. [Navigation](docs/инструкции/консольный-ввод.md).
 - Consecutive duplicate output stacks with first–last time and repeat count; raw logs remain intact.
 - Grouped/color-coded output and explicit console input for locally started services and opt-in clients. [Console protocol and limitations](docs/инструкции/консольный-ввод.md).

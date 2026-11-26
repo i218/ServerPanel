@@ -50,7 +50,8 @@ New-Item -ItemType Directory -Path $releaseDocsRoot | Out-Null
 $releaseDocs = @(& git -c core.quotepath=false -C $releaseRoot ls-files -- docs)
 if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate tracked documentation.' }
 foreach ($releaseDoc in $releaseDocs) {
-    if ([IO.Path]::GetExtension($releaseDoc).ToLowerInvariant() -notin @('.md', '.png', '.jpg', '.jpeg', '.svg', '.pdf')) { continue }
+    if ([IO.Path]::GetExtension($releaseDoc).ToLowerInvariant() -notin @('.md', '.png', '.jpg', '.jpeg', '.svg', '.pdf') -and
+        $releaseDoc -ne 'docs/connection-profile.example.json') { continue }
     $releaseDocTarget = Join-Path $releasePayload $releaseDoc
     New-Item -ItemType Directory -Path (Split-Path -Parent $releaseDocTarget) -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $releaseRoot $releaseDoc) -Destination $releaseDocTarget

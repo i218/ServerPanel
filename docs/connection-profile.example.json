@@ -1,0 +1,10 @@
+{
+  "instanceId": "d878b5e1-4622-4cff-92a3-3863bb9ed966",
+  "endpoints": [
+    { "address": "https://panel.example.com", "route": "Direct" },
+    { "address": "https://panel-backup.example.net", "route": "Direct" },
+    { "address": "https://203.0.113.10", "route": "Direct" },
+    { "address": "https://10.20.0.2", "route": "Vpn" },
+    { "address": "https://relay.example.org", "route": "Relay" }
+  ]
+}
