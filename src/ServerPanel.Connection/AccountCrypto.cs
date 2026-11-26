@@ -63,7 +63,9 @@ public static class AccountCrypto
         if (token is null || issuerPublicKey is null) return null;
         try
         {
-            if (token.Length > 64 * 1024) return null;
+            // Audit/user-list replies can legitimately exceed a small session document.
+            var maximum = domain == "ServerPanel/account-reply/v1" ? 256 * 1024 : 64 * 1024;
+            if (token.Length > maximum) return null;
             var parts = token.Split('.');
             if (parts.Length != 2 || !Verify(issuerPublicKey, Bytes(domain, parts[0]), parts[1])) return null;
             return JsonSerializer.Deserialize<T>(Convert.FromBase64String(parts[0]), Json);

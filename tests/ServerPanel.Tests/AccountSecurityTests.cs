@@ -298,6 +298,27 @@ public sealed class AccountSecurityTests
         Assert.False(limits.Admit("third"));
     }
 
+    [Fact]
+    public async Task FullAuditPageWithLongUnicodeTargetsRemainsVerifiableOverHttp()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var fixture = new Fixture(); using var owner = Key();
+        using var authority = new AccountAuthority(fixture.File("panel.security", "accounts.db"), Instance, AccountCrypto.PublicKey(owner));
+        var token = Login(authority, owner, authority.OwnerId);
+        for (var i = 0; i < 100; i++)
+        {
+            var request = AccountCrypto.SignCommand(Command(Guid.NewGuid()) with { ServiceId = new string('\u670d', 128) }, token, owner);
+            authority.AuditCommand(request, "admitted:Indeterminate", "panel-host");
+        }
+        await using var server = new PanelApiServer(new HostRegistry(), 0, new PanelRemoteOptions(Instance, Reader), accounts: authority);
+        await server.StartAsync();
+        using var client = new AccountClient(new(new(Instance, [new(new Uri(server.ListeningAddress!), AllowPrivateHttp: true)]), authority.IssuerPublicKey));
+        var reply = await client.ExecuteAsync("audit", new { after = 2 }, owner, token);
+        Assert.True(reply.Confirmation!.Length > 64 * 1024);
+        using var page = AccountClient.RequireData(reply);
+        Assert.Equal(100, page.RootElement.GetArrayLength());
+    }
+
     private static Task Wait(Func<bool> ready) => Wait(() => Task.FromResult(ready()));
     private static async Task Wait(Func<Task<bool>> ready)
     { using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15)); while (!await ready()) await Task.Delay(20, deadline.Token); }
