@@ -1,0 +1,97 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ServerPanel.App.ViewModels" x:Class="ServerPanel.App.Views.SecuritySettingsView"
+             x:DataType="vm:SecuritySettingsViewModel">
+  <UserControl.Styles>
+    <Style Selector="ListBox"><Setter Property="Background" Value="#0E1724"/></Style>
+  </UserControl.Styles>
+  <UserControl.Resources>
+    <DataTemplate x:Key="SecurityRowTemplate" x:DataType="vm:SecurityRow">
+      <TextBlock Text="{Binding Label}" TextWrapping="Wrap" Margin="3,5"/>
+    </DataTemplate>
+  </UserControl.Resources>
+  <StackPanel Spacing="12">
+    <TextBlock Text="Accounts and remote access" FontSize="18" FontWeight="SemiBold"/>
+    <TextBlock Text="{Binding AccountStatus}" TextWrapping="Wrap" Foreground="#9BAAC0"/>
+    <TabControl Height="410" IsVisible="{Binding AccountsAvailable}" IsEnabled="{Binding !IsBusy}">
+      <TabItem Header="Accounts">
+        <Grid ColumnDefinitions="1.2*,*" ColumnSpacing="18" Margin="0,10,0,0">
+          <ListBox ItemsSource="{Binding Users}" SelectedItem="{Binding SelectedUser}" ItemTemplate="{StaticResource SecurityRowTemplate}"/>
+          <StackPanel Grid.Column="1" Spacing="8">
+            <TextBlock Text="Select an account to edit it" TextWrapping="Wrap"/>
+            <StackPanel Spacing="8" IsEnabled="{Binding CanEditUser}">
+              <TextBlock Text="Display name"/><TextBox Text="{Binding UserName}" MaxLength="80"/>
+              <TextBlock Text="Role"/><ComboBox ItemsSource="{Binding Roles}" SelectedItem="{Binding UserRole}" IsVisible="{Binding !IsOwnerSelected}"/>
+              <TextBlock Text="owner (fixed)" IsVisible="{Binding IsOwnerSelected}"/>
+              <CheckBox Content="Disabled" IsChecked="{Binding UserDisabled}"/>
+              <Button Content="Save account" Command="{Binding SaveUserCommand}"/>
+            </StackPanel>
+            <Button Content="Revoke all account sessions" Command="{Binding RevokeUserSessionsCommand}" IsEnabled="{Binding HasSelectedUser}"/>
+            <TextBlock Text="Owner identity is fixed. Changing a role or disabling an account revokes its sessions." FontSize="11" Foreground="#7F91AA" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Grid>
+      </TabItem>
+      <TabItem Header="Invitations">
+        <Grid ColumnDefinitions="1.1*,*" ColumnSpacing="18" Margin="0,10,0,0">
+          <Grid RowDefinitions="*,Auto" RowSpacing="8">
+            <ListBox ItemsSource="{Binding Invitations}" SelectedItem="{Binding SelectedInvitation}" ItemTemplate="{StaticResource SecurityRowTemplate}"/>
+            <Button Grid.Row="1" Content="Cancel selected invitation" Command="{Binding CancelInvitationCommand}"/>
+          </Grid>
+          <ScrollViewer Grid.Column="1"><StackPanel Spacing="8" Margin="0,0,12,0">
+            <TextBlock Text="New invitation" FontWeight="SemiBold"/>
+            <TextBox Text="{Binding InviteName}" PlaceholderText="Display name" MaxLength="80"/>
+            <ComboBox ItemsSource="{Binding Roles}" SelectedItem="{Binding InviteRole}"/>
+            <TextBox Text="{Binding InvitePublicKey}" PlaceholderText="Device P-256 public key (Base64 SPKI)" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="65" MaxLength="256"/>
+            <Button Content="Create invitation" Command="{Binding CreateInvitationCommand}"/>
+            <TextBlock Text="One-time token (copy now)"/>
+            <TextBox Text="{Binding InvitationToken, Mode=OneWay}" IsReadOnly="True" PasswordChar="●"/>
+            <Button Content="Copy invitation token" Click="CopyInvitation"/>
+            <TextBlock Text="Bound to the supplied device key. Send the token securely. It is hidden when leaving Settings." FontSize="11" Foreground="#7F91AA" TextWrapping="Wrap"/>
+          </StackPanel></ScrollViewer>
+        </Grid>
+      </TabItem>
+      <TabItem Header="Sessions">
+        <Grid RowDefinitions="*,Auto" RowSpacing="8" Margin="0,10,0,0">
+          <ListBox ItemsSource="{Binding Sessions}" SelectedItem="{Binding SelectedSession}" ItemTemplate="{StaticResource SecurityRowTemplate}"/>
+          <Button Grid.Row="1" Content="Revoke selected session" Command="{Binding RevokeSessionCommand}"/>
+        </Grid>
+      </TabItem>
+      <TabItem Header="Audit">
+        <Grid RowDefinitions="Auto,*" RowSpacing="8" Margin="0,10,0,0">
+          <TextBlock Text="Latest 100 events · automatically updated · local actions are marked local-gui" Foreground="#7F91AA" TextWrapping="Wrap"/>
+          <ListBox Grid.Row="1" ItemsSource="{Binding Audit}" ItemTemplate="{StaticResource SecurityRowTemplate}"/>
+        </Grid>
+      </TabItem>
+    </TabControl>
+    <Expander Header="Connection and security settings" HorizontalAlignment="Stretch" Background="#0E1724">
+      <StackPanel Spacing="10" IsEnabled="{Binding !IsBusy}" Margin="0,10,14,0">
+        <CheckBox Content="Enable invitation-only accounts" IsChecked="{Binding AccountsEnabled}" IsEnabled="{Binding CanChangeIdentity}"/>
+        <CheckBox Content="Enable direct account API (behind HTTPS / VPN)" IsChecked="{Binding DirectEnabled}"/>
+        <TextBlock Text="Permanent installation UUID"/><TextBox Text="{Binding InstanceId}" IsReadOnly="{Binding IdentityLocked}"/>
+        <TextBlock Text="Owner device public key"/><TextBox Text="{Binding OwnerPublicKey}" IsReadOnly="{Binding IdentityLocked}" TextWrapping="Wrap" AcceptsReturn="True" MaxLength="256"/>
+        <StackPanel Spacing="8" IsVisible="{Binding CanChangeIdentity}">
+          <TextBlock Text="Create an owner key here, or paste an existing public key above." TextWrapping="Wrap"/>
+          <TextBox Text="{Binding KeyPassword}" PasswordChar="●" PlaceholderText="New owner key password (at least 12 characters)"/>
+          <TextBox Text="{Binding KeyPasswordConfirmation}" PasswordChar="●" PlaceholderText="Repeat owner key password"/>
+          <Button Content="Create and save encrypted owner key…" Click="CreateOwnerKey"/>
+        </StackPanel>
+        <TextBlock Text="Panel issuer public key · pin this in clients / relays"/>
+        <TextBox Text="{Binding IssuerPublicKey, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap"/>
+        <Button Content="Copy client trust configuration" Click="CopyTrust" IsEnabled="{Binding AccountsAvailable}"/>
+        <TextBlock Text="Allowed website origins · separate with ;"/><TextBox Text="{Binding WebOrigins}" PlaceholderText="https://panel.example.com"/>
+        <TextBlock Text="Outbound relay origins · separate with ; · empty disables relay"/><TextBox Text="{Binding RelayUrls}" PlaceholderText="https://relay.example.com;https://backup.example.net"/>
+        <TextBlock Text="Relay agent transport secret"/>
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8"><TextBox Text="{Binding AgentToken}" PasswordChar="●"/><Button Grid.Column="1" Content="Generate" Click="GenerateAgentKey"/><Button Grid.Column="2" Content="Copy" Click="CopyAgentKey"/></Grid>
+        <CheckBox Content="Allow HTTP to explicit private IP / loopback relays" IsChecked="{Binding AllowPrivateHttp}"/>
+        <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="18" RowSpacing="6">
+          <TextBlock Text="Requests / IP / minute"/><TextBlock Grid.Column="1" Text="Total requests / minute"/>
+          <TextBox Grid.Row="1" Text="{Binding PerIpLimit}"/><TextBox Grid.Row="1" Grid.Column="1" Text="{Binding GlobalLimit}"/>
+          <TextBlock Grid.Row="2" Text="Session lifetime (minutes)"/><TextBlock Grid.Row="2" Grid.Column="1" Text="Invitation lifetime (hours)"/>
+          <TextBox Grid.Row="3" Text="{Binding SessionMinutes}"/><TextBox Grid.Row="3" Grid.Column="1" Text="{Binding InvitationHours}"/>
+        </Grid>
+        <Button Content="Save connection and security settings" Command="{Binding SaveSettingsCommand}"/>
+        <TextBlock Text="{Binding SettingsStatus}" Foreground="#9C91FF" TextWrapping="Wrap"/>
+        <TextBlock Text="Settings are protected for this Windows user. Restart to apply. Back up account/security files separately from the main database. Relay servers use their own matching issuer/agent configuration." Foreground="#7F91AA" FontSize="11" TextWrapping="Wrap"/>
+      </StackPanel>
+    </Expander>
+  </StackPanel>
+</UserControl>

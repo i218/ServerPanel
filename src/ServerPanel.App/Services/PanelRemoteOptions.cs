@@ -48,6 +48,7 @@ public sealed class PanelRemoteOptions
     {
         var token = Environment.GetEnvironmentVariable("SERVERPANEL_REMOTE_READ_TOKEN");
         var accounts = Environment.GetEnvironmentVariable("SERVERPANEL_ACCOUNTS_OWNER_KEY") is not null;
+        if (accounts && Environment.GetEnvironmentVariable("SERVERPANEL_DIRECT_ACCOUNTS_ENABLED") == "false") return null;
         if (accounts && string.IsNullOrEmpty(token)) token = AccountCrypto.Secret();
         if (string.IsNullOrEmpty(token)) return null;
         if (!Guid.TryParse(Environment.GetEnvironmentVariable("SERVERPANEL_INSTANCE_ID"), out var instanceId))

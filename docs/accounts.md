@@ -4,6 +4,26 @@
 
 Available from **1.20.0**, explicitly opt-in for one panel installation. Update the panel, every relay and clients together. This is the account/API foundation and a working Windows/Linux command-line client; a website, Android UI and public deployment are separate stages.
 
+## Desktop management (from 1.21.0)
+
+Open **Settings → Accounts and remote access**. The separate SecurityTool is optional for desktop administration.
+
+1. Expand **Connection and security settings**. Enable invitation-only accounts. Keep the existing installation UUID; a new installation receives a draft UUID automatically.
+2. Paste an existing owner device public key, or enter/repeat a password (12+ characters) and choose **Create and save encrypted owner key…**. Save to a new file in a private directory and back it up separately. Existing key files are never overwritten.
+3. Configure the direct account API, exact website origins and optional outbound relay origins/agent secret. Generate/copy an agent secret here if needed, then configure the same secret and the panel issuer pin on each relay. No listener port or relay server configuration is changed automatically.
+4. Set pre-authentication limits and session/invitation lifetimes, then **Save connection and security settings**. Exit the panel through its tray menu and start it again. Connection/security settings apply on the next start; account administration below takes effect immediately. The enrolled UUID/owner key cannot be changed or accounts disabled from this form.
+5. **Accounts:** select a user, edit its name/role/disabled state and save, or revoke all its sessions. Owner identity is fixed. Role changes/disabling revoke sessions; re-enabling requires a fresh login.
+6. **Invitations:** paste the intended device's P-256 public key, choose name/role, create and copy its one-time token. The token is shown only until leaving Settings/hiding the window. Select an invitation to cancel it. The list distinguishes active vs used/cancelled invitations; no plaintext tokens are stored in the list.
+7. **Sessions:** select/revoke a session. **Audit:** view the latest 100 events with user identity, readable age, target and outcome. Lists update every five seconds while Settings is visible; active sessions/invitations appear first.
+
+Local GUI administration trusts the current Windows user, who already controls the panel's local processes/data. It does not require a remote device key and has no new HTTP/relay route; audit explicitly marks it `local-gui`. Protect the Windows session accordingly. Remote clients still require the existing invitation, device signatures and valid sessions.
+
+GUI preferences are stored in **`<main DB>.security-settings/remote.dpapi`**, encrypted with DPAPI CurrentUser in a restricted directory. On startup saved GUI values override the corresponding process environment variables; untouched installations retain their previous environment configuration. Corrupt/unreadable preferences fail closed instead of silently enabling legacy access. For recovery restore the protected settings and original Windows profile from a full backup. Copying only the main DB or normal update backup does not include these preferences, account state or issuer keys.
+
+Defaults remain 600 requests/IP/minute, 6000 total/minute, 15-minute sessions and 24-hour invitations. GUI bounds: 10–60000 requests/IP/minute, total ≥ per-IP and ≤600000; session 5–120 minutes; invitation 1–168 hours. Relay limits are configured on the relay independently using `SERVERPANEL_PREAUTH_PER_IP` and `SERVERPANEL_PREAUTH_GLOBAL`. Panel policy overrides use `SERVERPANEL_ACCOUNT_SESSION_MINUTES` / `SERVERPANEL_ACCOUNT_INVITATION_HOURS`; `SERVERPANEL_DIRECT_ACCOUNTS_ENABLED=false` disables direct account routes while outbound relay can remain enabled. Existing sessions/invitations keep their original expiry.
+
+The command-line bootstrap below remains available for scripted deployments.
+
 ## Trust and roles
 
 The Windows panel is the account authority. It stores users, invitations, revocations and audit records; its session-issuing private key is protected with Windows DPAPI for the launching Windows user. Relays receive only that issuer's **public** key. Client device keys use P-256/SHA-256; the CLI stores an encrypted PKCS#8 private key and asks for its password privately. This is device-key authentication, not WebAuthn/passkeys or MFA. Future browser/Android clients must protect their own keys and present the actual command before signing it; a compromised client can still sign unwanted actions.
@@ -77,7 +97,7 @@ Common CLI options are `--config accounts-profile.json --key owner.pem`. Owner I
    ./ServerPanel.SecurityTool.exe invite --config accounts-profile.json --key owner.pem --public-key guest.pem.public.txt --name Alex --role operator
    ```
 
-   Send the returned invitation token securely to that person. It expires after 24 hours, works once and is bound to the supplied public key. Token theft alone cannot register a different key.
+   Send the returned invitation token securely to that person. It expires after the configured invitation lifetime (24 hours by default), works once and is bound to the supplied public key. Token theft alone cannot register a different key.
 
 3. The invited person runs:
 
@@ -100,7 +120,7 @@ Other commands (append common options):
 | `command` | `--kind service|host --target ID --action start|stop|restart` |
 | `status` | `--request ORIGINAL-REQUEST-UUID` |
 
-Sessions expire after 15 minutes without refresh; each CLI invocation performs a fresh challenge login. A login challenge lasts two minutes and is single-use. Revocation persists across panel restart. Revoking sessions does **not** invalidate the account's long-term device key: if that key is stolen, disable the user and invite a new key. Owner-key loss/compromise requires controlled local offline recovery with backups; there is no remote recovery backdoor. Store a protected owner key backup before enabling access.
+Sessions expire after the configured lifetime (15 minutes by default) without refresh; each CLI invocation performs a fresh challenge login. A login challenge lasts two minutes and is single-use. Revocation persists across panel restart. Revoking sessions does **not** invalidate the account's long-term device key: if that key is stolen, disable the user and invite a new key. Owner-key loss/compromise requires controlled local offline recovery with backups; there is no remote recovery backdoor. Store a protected owner key backup before enabling access.
 
 ## End-to-end command confirmation
 
@@ -120,7 +140,7 @@ Account operations are limited to 10,000 cached results/day, 128 users, 128 live
 
 The main DB upgrades to schema **14** with a pre-upgrade backup, blocking unsafe older binaries. In account mode the command journal moves once to `<main DB>.security/control.db`; the old journal is retained as a recovery copy. An existing account DB with a missing owner-key setting blocks startup instead of falling back to shared keys. A relay without an issuer pin refuses account-mode snapshots. Never resume from the stale journal copy. Journals now contain short-lived signed session proofs; protect them as sensitive data, although no device private key is stored there.
 
-For a complete backup stop panel/relays first and preserve main DB, the entire private `<main DB>.security/` directory, relay control journals, UUID/owner/issuer pins and encrypted client keys separately. The GUI/`--backup` and update backup cover **only the main DB**, not the security sidecars. DPAPI recovery requires the original Windows user/profile or an appropriately prepared Windows recovery backup; copying `accounts.db` alone to another machine/user does not restore the issuer key. Do not delete/reset identity or command DBs on a routine error. Lost/rolled-back journals or issuer keys require manual reconciliation and deliberate re-enrolment of trust before new commands.
+For a complete backup stop panel/relays first and preserve main DB, the entire private `<main DB>.security/` and `<main DB>.security-settings/` directories, relay control journals, UUID/owner/issuer pins and encrypted client keys separately. The GUI/`--backup` and update backup cover **only the main DB**, not the security sidecars. DPAPI recovery requires the original Windows user/profile or an appropriately prepared Windows recovery backup; copying `accounts.db` alone to another machine/user does not restore the issuer key. Do not delete/reset identity or command DBs on a routine error. Lost/rolled-back journals or issuer keys require manual reconciliation and deliberate re-enrolment of trust before new commands.
 
 ## SDK and validation
 

@@ -32,7 +32,7 @@ public static class RelayHost
             limits.AddFixedWindowLimiter("readers", policy => { policy.PermitLimit = 600; policy.Window = TimeSpan.FromMinutes(1); policy.QueueLimit = 0; });
         });
         var app = builder.Build();
-        new PreAuthLimits().Use(app);
+        PreAuthLimits.FromEnvironment().Use(app);
         app.UseCors();
         AccountHttp.UseHeaders(app, options.Origins);
         if (options.AccountIssuerPublicKey is not null) AccountHttp.Map(app,

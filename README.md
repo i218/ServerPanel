@@ -8,6 +8,8 @@ ServerPanel is intended for small services on one machine: bots, websites, backg
 
 ## Features
 
+- In-panel account/invitation/session administration and personal audit in Settings, including protected remote-access configuration and owner-key setup. [GUI guide](docs/accounts.md#desktop-management-from-1210).
+- Separate Commands / Messages tabs below host controls, with independent scrolling. Activity ages use readable days/hours/minutes and an exact timestamp tooltip.
 - Optional invitation-only device-key accounts, viewer/operator/owner roles, session revocation, personal audit, pre-authentication limits and signed commands/snapshots/results across direct API and relay. [Setup and SecurityTool](docs/accounts.md).
 - Optional direct/relay Start/Stop/Restart for managed profiles and registered hosts, with separate operator credentials, durable deduplication and result lookup. [Remote control](docs/remote-control.md).
 - Optional standalone Windows/Linux snapshot relay and outbound panel connector for NAT access, independent of direct reading. [Deployment](docs/relay.md).

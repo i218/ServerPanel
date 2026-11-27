@@ -62,10 +62,10 @@ public sealed class PanelApiServer : IAsyncDisposable
                 .WithHeaders("Authorization", "Content-Type").WithExposedHeaders("X-ServerPanel-Instance");
         }));
         var app = builder.Build();
-        new PreAuthLimits().Use(app);
+        PreAuthLimits.FromEnvironment().Use(app);
         app.UseCors();
         AccountHttp.UseHeaders(app, _remote?.Origins ?? []);
-        if (_accounts is not null) AccountHttp.Map(app, () => new AccountServerInfo(_accounts.InstanceId, _accounts.OwnerId, _accounts.IssuerPublicKey),
+        if (_accounts is not null && _remote is not null) AccountHttp.Map(app, () => new AccountServerInfo(_accounts.InstanceId, _accounts.OwnerId, _accounts.IssuerPublicKey),
             submission =>
             {
                 if (submission.Operation.ReceiptHash != AccountCrypto.Hash(submission.ReceiptToken)) throw new UnauthorizedAccessException();

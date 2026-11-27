@@ -13,7 +13,7 @@ public sealed record AccountAudit(long Id, DateTimeOffset AtUtc, Guid? UserId, G
     string Event, string Outcome, string Source, string PreviousHash, string Hash, string? TargetId = null);
 
 /// <summary>The panel, not the relay, owns account/session state and the session issuing key.</summary>
-public sealed class AccountAuthority : IDisposable
+public sealed partial class AccountAuthority : IDisposable
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly object _gate = new();
@@ -21,13 +21,17 @@ public sealed class AccountAuthority : IDisposable
     private readonly ECDsa _issuer;
     private HashSet<string> _knownKeys = new(StringComparer.Ordinal);
     private DateTimeOffset _nextCleanup;
+    private readonly int _sessionMinutes;
+    private readonly int _invitationHours;
     public Guid InstanceId { get; }
     public Guid OwnerId { get; }
     public string IssuerPublicKey { get; }
-    public AccountAuthority(string path, Guid instanceId, string ownerPublicKey)
+    public AccountAuthority(string path, Guid instanceId, string ownerPublicKey, int sessionMinutes = 15, int invitationHours = 24)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Account authority currently requires Windows DPAPI; relay validation is cross-platform.");
         if (!Path.IsPathFullyQualified(path) || instanceId == Guid.Empty) throw new ArgumentException("Absolute authority path and UUID required.");
+        if (sessionMinutes is < 5 or > 120 || invitationHours is < 1 or > 168) throw new ArgumentOutOfRangeException(nameof(sessionMinutes));
+        _sessionMinutes = sessionMinutes; _invitationHours = invitationHours;
         using (var owner = AccountCrypto.OpenPublicKey(ownerPublicKey)) ownerPublicKey = AccountCrypto.PublicKey(owner);
         InstanceId = instanceId;
         OwnerId = AccountCrypto.OwnerId(ownerPublicKey);
@@ -224,7 +228,7 @@ public sealed class AccountAuthority : IDisposable
                         return new(op.Id, "Failed", Error: "session-capacity");
                     var device = data.GetProperty("device").GetString() ?? "";
                     if (device.Length is < 1 or > 80) return new(op.Id, "Failed", Error: "invalid-device");
-                    var claims = new AccountSession(InstanceId, user.Id, Guid.NewGuid(), user.Role, user.PublicKey, DateTimeOffset.UtcNow.AddMinutes(15));
+                    var claims = new AccountSession(InstanceId, user.Id, Guid.NewGuid(), user.Role, user.PublicKey, DateTimeOffset.UtcNow.AddMinutes(_sessionMinutes));
                     SaveSession(db, tx, new(claims, device)); sessionId = claims.SessionId;
                     Save(db, tx, "auth_challenges", id.ToString(), challenge with { Used = true });
                     result = new { token = AccountCrypto.Issue(claims, _issuer, "ServerPanel/session/v1"), sessionId = claims.SessionId, claims.ExpiresAtUtc, claims.Role };
@@ -263,7 +267,7 @@ public sealed class AccountAuthority : IDisposable
                                 if (role is not ("viewer" or "operator") || name.Length is < 1 or > 80) return new(op.Id, "Failed", Error: "invalid-invite");
                                 if (All<AccountInvite>(db, tx, "auth_invites").Count(invite => !invite.Used && invite.ExpiresAtUtc > DateTimeOffset.UtcNow) >= 128)
                                     return new(op.Id, "Failed", Error: "invite-capacity");
-                                var secret = AccountCrypto.Secret(); var expires = DateTimeOffset.UtcNow.AddHours(24);
+                                var secret = AccountCrypto.Secret(); var expires = DateTimeOffset.UtcNow.AddHours(_invitationHours);
                                 Save(db, tx, "auth_invites", AccountCrypto.Hash(secret), new AccountInvite(key, name, role, expires));
                                 result = new { invitationToken = secret, expiresAtUtc = expires }; break;
                             case "users": result = All<AccountUser>(db, tx, "auth_users"); break;

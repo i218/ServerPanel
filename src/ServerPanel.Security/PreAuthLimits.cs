@@ -5,6 +5,13 @@ namespace ServerPanel.Security;
 
 public sealed class PreAuthLimits(int perAddress = 600, int total = 6000)
 {
+    public static PreAuthLimits FromEnvironment()
+    {
+        static int Read(string name, int fallback) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value ? int.Parse(value, System.Globalization.CultureInfo.InvariantCulture) : fallback;
+        var perIp = Read("SERVERPANEL_PREAUTH_PER_IP", 600); var global = Read("SERVERPANEL_PREAUTH_GLOBAL", 6000);
+        if (perIp is < 10 or > 60000 || global < perIp || global > 600000) throw new ArgumentException("Invalid pre-authentication limits.");
+        return new(perIp, global);
+    }
     private readonly object _gate = new();
     private readonly Dictionary<string, int> _counts = new();
     private long _window = Environment.TickCount64;

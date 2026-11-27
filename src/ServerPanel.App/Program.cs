@@ -19,6 +19,7 @@ sealed class Program
             try
             {
                 var configuration = Services.PanelConfiguration.FromEnvironment();
+                Services.RemoteAccessSettings.ApplySaved(configuration.DatabasePath);
                 var instance = Guid.Parse(Environment.GetEnvironmentVariable("SERVERPANEL_INSTANCE_ID") ?? "");
                 using var accounts = new Security.AccountAuthority(System.IO.Path.Combine(configuration.DatabasePath + ".security", "accounts.db"), instance,
                     Environment.GetEnvironmentVariable("SERVERPANEL_ACCOUNTS_OWNER_KEY") ?? "");

@@ -41,6 +41,7 @@ public partial class App : Application
     public App()
     {
         _configuration = Program.ResumeConfiguration ?? Program.LoginConfiguration ?? PanelConfiguration.FromEnvironment();
+        RemoteAccessSettings.ApplySaved(_configuration.DatabasePath);
         _store = new SqlitePanelStore(_configuration.DatabasePath, _configuration.RetentionDays);
         _registry = new HostRegistry(_store);
         _managedServices = new ManagedServiceManager(_store);
@@ -63,7 +64,9 @@ public partial class App : Application
             {
                 if (!Guid.TryParse(Environment.GetEnvironmentVariable("SERVERPANEL_INSTANCE_ID"), out var accountInstance) || accountInstance == Guid.Empty)
                     throw new InvalidOperationException("Stable installation UUID required for accounts.");
-                _accounts = new(Path.Combine(_configuration.DatabasePath + ".security", "accounts.db"), accountInstance, ownerKey);
+                var accountSettings = RemoteAccessSettings.FromEnvironment();
+                _accounts = new(Path.Combine(_configuration.DatabasePath + ".security", "accounts.db"), accountInstance, ownerKey,
+                    accountSettings.SessionMinutes, accountSettings.InvitationHours);
             }
             if (_accounts is not null || Environment.GetEnvironmentVariable("SERVERPANEL_CONTROL_TOKEN") is not null)
             {
@@ -92,6 +95,7 @@ public partial class App : Application
                 ? new WindowsLoginStartup(new CurrentUserLoginStartupEntry(), Environment.ProcessPath ?? "", _configuration)
                 : null;
             _mainViewModel = new MainWindowViewModel(_registry, _managedServices, _configuration.ApiAddress, loginStartup: loginStartup);
+            _mainViewModel.Security = new SecuritySettingsViewModel(_configuration.DatabasePath, _accounts);
             if (_relay is not null)
             {
                 _mainViewModel.RelayStatus = "Relay connecting";

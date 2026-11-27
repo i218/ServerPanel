@@ -10,9 +10,12 @@ namespace ServerPanel.App.ViewModels;
 public partial class MainWindowViewModel : ViewModelBase, IDisposable
 {
     public PanelUpdateViewModel? Updates { get; set; }
+    public SecuritySettingsViewModel? Security { get; set; }
+    [ObservableProperty] private int _hostActivityTabIndex;
     [ObservableProperty] private string _relayStatus = "Relay disabled";
     private int _activeServiceActions;
     public bool HasActiveOperations => Volatile.Read(ref _activeServiceActions) != 0 ||
+        Security?.IsBusy == true ||
         SendConsoleInputCommand.IsRunning ||
         StartHostCommand.IsRunning || StopHostCommand.IsRunning || RestartHostCommand.IsRunning ||
         StartManagedServiceCommand.IsRunning || StopManagedServiceCommand.IsRunning || RestartManagedServiceCommand.IsRunning ||
@@ -176,6 +179,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         if (visible) Interlocked.Exchange(ref _fullSnapshotRequested, 1);
         _backgroundRefresh?.SetEnabled(visible);
+        Security?.SetVisible(visible && IsSettingsSection);
     }
 
     private void RequestSnapshot()
@@ -249,6 +253,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                      nameof(IsSettingsSection), nameof(ShowHostDetails), nameof(ShowServiceDetails), nameof(HasDetailsSelection), nameof(ContentColumnSpan), nameof(SectionTitle) })
             OnPropertyChanged(property);
         RefreshOutput();
+        Security?.SetVisible(IsSettingsSection);
     }
 
     [ObservableProperty] private HostItemViewModel? _selectedHost;
@@ -337,6 +342,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _managedServices.StateChanged -= OnManagedServiceStateChanged;
         _statusTimer?.Stop();
         _backgroundRefresh?.Dispose();
+        Security?.Dispose();
     }
 
     public void SetApiState(string status, bool isHealthy)
@@ -831,7 +837,8 @@ public sealed class HostItemViewModel
         var age = DateTimeOffset.UtcNow - snapshot.LastSeenUtc;
         Status = age <= TimeSpan.FromSeconds(15) ? "ONLINE" : age <= TimeSpan.FromSeconds(45) ? "STALE" : "OFFLINE";
         StatusColor = Status switch { "ONLINE" => "#56D69A", "STALE" => "#F6C85F", _ => "#FF6B7A" };
-        LastSeen = age.TotalSeconds < 2 ? "just now" : $"{Math.Floor(age.TotalSeconds)}s ago";
+        LastSeen = HumanTime.Ago(snapshot.LastSeenUtc, DateTimeOffset.UtcNow);
+        LastSeenAt = snapshot.LastSeenUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss zzz");
         Category = snapshot.Category;
         StartsCategory = startsCategory;
     }
@@ -850,6 +857,7 @@ public sealed class HostItemViewModel
     public string Status { get; }
     public string StatusColor { get; }
     public string LastSeen { get; }
+    public string LastSeenAt { get; }
     public string? SessionId { get; }
     public bool SupportsConsoleInput { get; }
     public string Category { get; }
