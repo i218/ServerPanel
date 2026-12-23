@@ -24,3 +24,4 @@ releases/ServerPanel-*/
 releases/ServerPanel-*.zip
 releases/ServerPanel-*.sha256
 releases/.staging-*/
+__pycache__/
