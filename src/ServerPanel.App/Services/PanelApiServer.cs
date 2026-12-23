@@ -63,6 +63,7 @@ public sealed class PanelApiServer : IAsyncDisposable
         }));
         var app = builder.Build();
         PreAuthLimits.FromEnvironment().Use(app);
+        LoopbackHostFilter.Use(app);
         app.UseCors();
         AccountHttp.UseHeaders(app, _remote?.Origins ?? []);
         if (_accounts is not null && _remote is not null) AccountHttp.Map(app, () => new AccountServerInfo(_accounts.InstanceId, _accounts.OwnerId, _accounts.IssuerPublicKey),

@@ -18,7 +18,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  checks:
+    if: ${{ !github.event.deleted }}
+    uses: ./.github/workflows/checks.yml
+
   build:
+    needs: checks
     runs-on: windows-2025
     timeout-minutes: 30
     outputs:
@@ -32,7 +37,7 @@ jobs:
         env:
           REQUESTED_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          if ($env:REQUESTED_TAG -notmatch '^v\d+\.\d+\.\d+$') { throw 'Expected stable version tag vMAJOR.MINOR.PATCH' }
+          if ($env:REQUESTED_TAG -notmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw 'Expected stable version tag vMAJOR.MINOR.PATCH' }
           "tag=$($env:REQUESTED_TAG)" >> $env:GITHUB_OUTPUT
       - name: Checkout the tagged source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -56,61 +61,46 @@ jobs:
           path: |
             releases/ServerPanel-*.zip
             releases/ServerPanel-*.sha256
-            releases/notes/*.md
-            tools/smoke-relay.py
 
   publish:
     needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
+    # One publisher at a time, so "latest" and retention never race between tags.
+    concurrency:
+      group: serverpanel-publish
+      cancel-in-progress: false
     steps:
+      - name: Check out the tagged source with main history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/tags/${{ needs.build.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
       - name: Download verified package
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-package
           path: package
-      - name: Publish GitHub Release
+      - name: Verify checksums and smoke-test Linux packages
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.build.outputs.tag }}
         shell: bash
         run: |
           set -euo pipefail
+          python3 tools/github_release.py --tag "$RELEASE_TAG" --assets package
           version="${RELEASE_TAG#v}"
-          archive="package/releases/ServerPanel-${version}-win-x64.zip"
-          checksum="${archive}.sha256"
-          assets=("$archive" "$checksum")
-          test -f "$archive"
-          test -f "$checksum"
-          (cd package/releases && sha256sum --check "ServerPanel-${version}-win-x64.zip.sha256")
-          for runtime in win-x64 linux-x64; do
-            relay="package/releases/ServerPanel-Relay-${version}-${runtime}.zip"
-            test -f "$relay"
-            (cd package/releases && sha256sum --check "ServerPanel-Relay-${version}-${runtime}.zip.sha256")
-            assets+=("$relay" "${relay}.sha256")
-          done
-          for runtime in win-x64 linux-x64; do
-            tool="package/releases/ServerPanel-SecurityTool-${version}-${runtime}.zip"
-            test -f "$tool"
-            (cd package/releases && sha256sum --check "ServerPanel-SecurityTool-${version}-${runtime}.zip.sha256")
-            assets+=("$tool" "${tool}.sha256")
-          done
-          unzip -q "package/releases/ServerPanel-Relay-${version}-linux-x64.zip" -d relay-smoke
+          unzip -q "package/ServerPanel-Relay-${version}-linux-x64.zip" -d relay-smoke
           chmod +x "relay-smoke/ServerPanel-Relay-${version}-linux-x64/ServerPanel.Relay"
-          python3 package/tools/smoke-relay.py "relay-smoke/ServerPanel-Relay-${version}-linux-x64/ServerPanel.Relay"
-          unzip -q "package/releases/ServerPanel-SecurityTool-${version}-linux-x64.zip" -d tool-smoke
+          python3 tools/smoke-relay.py "relay-smoke/ServerPanel-Relay-${version}-linux-x64/ServerPanel.Relay"
+          unzip -q "package/ServerPanel-SecurityTool-${version}-linux-x64.zip" -d tool-smoke
           chmod +x "tool-smoke/ServerPanel-SecurityTool-${version}-linux-x64/ServerPanel.SecurityTool"
           "tool-smoke/ServerPanel-SecurityTool-${version}-linux-x64/ServerPanel.SecurityTool" --self-test
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            echo 'This release already exists; refusing to replace published files.' >&2
-            exit 1
-          fi
-          notes="package/releases/notes/${RELEASE_TAG}.md"
-          if [ -f "$notes" ]; then
-            gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --title "ServerPanel ${version}" --notes-file "$notes"
-          else
-            gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --title "ServerPanel ${version}" --generate-notes
-          fi
+      - name: Publish one verified release and retire old ones
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          RELEASE_BRANCH: main
+        run: python3 tools/github_release.py --tag "$RELEASE_TAG" --assets package --publish --prune
