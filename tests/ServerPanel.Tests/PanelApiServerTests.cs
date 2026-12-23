@@ -39,6 +39,57 @@ public sealed class PanelApiServerTests
         }
     }
 
+    [Theory]
+    [InlineData("localhost", true)]
+    [InlineData("LOCALHOST", true)]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("[::1]", true)]
+    [InlineData("attacker.example", false)]
+    [InlineData("127.0.0.1.nip.io", false)]
+    [InlineData("localhost.attacker.example", false)]
+    public async Task LegacyApiAcceptsOnlyLoopbackHostHeaders(string host, bool allowed)
+    {
+        var registry = new HostRegistry();
+        registry.RecordHeartbeat("rebind-test", new HeartbeatRequest("Rebind test"));
+        await using var server = new PanelApiServer(registry, 0);
+        await server.StartAsync();
+        using var client = new HttpClient { BaseAddress = new Uri(server.ListeningAddress!) };
+
+        using var read = new HttpRequestMessage(HttpMethod.Get, "/api/hosts");
+        read.Headers.Host = host;
+        using var readResponse = await client.SendAsync(read);
+        using var command = new HttpRequestMessage(HttpMethod.Post, "/api/hosts/rebind-test/commands")
+        {
+            Content = JsonContent.Create(new CommandRequest("start")),
+        };
+        command.Headers.Host = host;
+        using var commandResponse = await client.SendAsync(command);
+
+        if (allowed)
+        {
+            Assert.Equal(HttpStatusCode.OK, readResponse.StatusCode);
+            Assert.Equal(HttpStatusCode.Accepted, commandResponse.StatusCode);
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, readResponse.StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, commandResponse.StatusCode);
+            Assert.Empty(registry.GetCommandHistory("rebind-test", 10));
+        }
+    }
+
+    [Fact]
+    public async Task VersionedRoutesAreNotHostFiltered()
+    {
+        await using var server = new PanelApiServer(new HostRegistry(), 0);
+        await server.StartAsync();
+        using var client = new HttpClient { BaseAddress = new Uri(server.ListeningAddress!) };
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/panel/info");
+        request.Headers.Host = "panel.example";
+        using var response = await client.SendAsync(request);
+        Assert.NotEqual(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
     private static int GetFreePort()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
