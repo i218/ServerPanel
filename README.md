@@ -56,7 +56,7 @@ The application uses the system tray and does not occupy the taskbar. Closing th
 
 Exit removes the tray icon immediately and releases the API/database in the background, with a six-second shutdown deadline. It sends no Stop/Kill commands to managed services. Repeated exit requests share the same shutdown operation.
 
-The API deliberately listens on loopback only. Keep the legacy host API local. Optional remote access exposes only documented versioned account/panel routes behind HTTPS/VPN; see [accounts](docs/accounts.md).
+The API deliberately listens on loopback only. Keep the legacy host API local. Optional remote access exposes only documented versioned account/panel routes behind HTTPS/VPN; see [accounts](docs/accounts.md). The legacy API also rejects requests whose `Host` header is not `localhost`, `127.0.0.1` or `[::1]`, so a web page cannot reach it through DNS rebinding. Connect hosts by one of those names.
 
 By default, data is stored in `%LOCALAPPDATA%\ServerPanel\serverpanel.db`. Heartbeat history and delivered command history are retained for 30 days. The latest snapshot of each host remains until explicit removal through a future administrative feature.
 
