@@ -216,6 +216,10 @@ The detailed guides below are currently in Russian:
 - [Backup and restore](docs/инструкции/резервирование-и-восстановление.md)
 - [Development roadmap](docs/планы/развитие.md)
 
+## License
+
+ServerPanel is distributed under the [BSD 3-Clause License](LICENSE). Every release archive (panel, relay and security tool) includes the `LICENSE` file.
+
 ## Documentation languages
 
 `README.md` is the default English entry point; `README.ru.md` is the Russian version. Update both when features, configuration, or API examples change, and include both in release packages.
