@@ -44,7 +44,7 @@ Invoke-ReleaseDotnet -Arguments @('publish', $releaseProject, '-c', 'Release', '
 # Only discard regenerable symbols inside the newly created staging directory.
 & (Join-Path $releaseRoot 'tools/smoke-accounts.ps1') -Executable (Join-Path $releasePayload 'ServerPanel.App.exe')
 Get-ChildItem -LiteralPath $releasePayload -Filter '*.pdb' -File | ForEach-Object { Remove-Item -LiteralPath $_.FullName }
-Copy-Item -LiteralPath (Join-Path $releaseRoot 'README.md'), (Join-Path $releaseRoot 'README.ru.md') -Destination $releasePayload
+Copy-Item -LiteralPath (Join-Path $releaseRoot 'README.md'), (Join-Path $releaseRoot 'README.ru.md'), (Join-Path $releaseRoot 'LICENSE') -Destination $releasePayload
 $releaseDocsRoot = Join-Path $releasePayload 'docs'
 New-Item -ItemType Directory -Path $releaseDocsRoot | Out-Null
 # Package only tracked documentation, not local databases/logs/configuration dropped under docs/.
@@ -66,14 +66,14 @@ $releaseDirty = @(& git -C $releaseRoot status --porcelain --untracked-files=nor
     builtAtUtc = [DateTimeOffset]::UtcNow.ToString('O') } | ConvertTo-Json |
     Set-Content -LiteralPath (Join-Path $releasePayload 'release.json') -Encoding utf8NoBOM
 
-foreach ($releaseRequired in @('ServerPanel.App.exe', 'README.md', 'README.ru.md', 'docs', 'release.json')) {
+foreach ($releaseRequired in @('ServerPanel.App.exe', 'README.md', 'README.ru.md', 'LICENSE', 'docs', 'release.json')) {
     if (!(Test-Path -LiteralPath (Join-Path $releasePayload $releaseRequired))) { throw "Missing package content: $releaseRequired" }
 }
 $releaseStagedZip = Join-Path $releaseStaging "$releaseName.zip"
 Compress-Archive -LiteralPath $releasePayload -DestinationPath $releaseStagedZip
 $releaseArchive = [IO.Compression.ZipFile]::OpenRead($releaseStagedZip)
 try {
-    foreach ($releaseRequired in @('ServerPanel.App.exe', 'README.md', 'README.ru.md', 'release.json')) {
+    foreach ($releaseRequired in @('ServerPanel.App.exe', 'README.md', 'README.ru.md', 'LICENSE', 'release.json')) {
         if (!($releaseArchive.Entries | Where-Object Name -eq $releaseRequired)) { throw "Missing archive content: $releaseRequired" }
     }
 } finally { $releaseArchive.Dispose() }

@@ -36,6 +36,7 @@ foreach ($toolRuntime in @('win-x64', 'linux-x64')) {
     foreach ($toolDoc in @('accounts.md', 'accounts.ru.md', 'accounts-profile.example.json', 'remote-control.md', 'remote-control.ru.md')) {
         Copy-Item -LiteralPath (Join-Path $toolRoot "docs/$toolDoc") -Destination $toolDocs
     }
+    Copy-Item -LiteralPath (Join-Path $toolRoot 'LICENSE') -Destination $toolPayload
     @{ version = $toolVersion; tag = $Tag; commit = $toolCommit; dirty = $toolDirty; runtime = $toolRuntime;
         builtAtUtc = [DateTimeOffset]::UtcNow.ToString('O') } | ConvertTo-Json |
         Set-Content -LiteralPath (Join-Path $toolPayload 'release.json') -Encoding utf8NoBOM

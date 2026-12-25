@@ -33,6 +33,7 @@ foreach ($relayRuntime in @('win-x64', 'linux-x64')) {
     foreach ($relayDoc in @('relay.md', 'relay.ru.md', 'remote-panel.md', 'remote-panel.ru.md', 'remote-control.md', 'remote-control.ru.md', 'connection-profile.example.json', 'accounts.md', 'accounts.ru.md', 'accounts-profile.example.json')) {
         Copy-Item -LiteralPath (Join-Path $relayRoot "docs/$relayDoc") -Destination $relayPayload
     }
+    Copy-Item -LiteralPath (Join-Path $relayRoot 'LICENSE') -Destination $relayPayload
     @{ version = $relayVersion; tag = $Tag; commit = $relayCommit; dirty = $relayDirty; runtime = $relayRuntime;
         builtAtUtc = [DateTimeOffset]::UtcNow.ToString('O') } | ConvertTo-Json |
         Set-Content -LiteralPath (Join-Path $relayPayload 'release.json') -Encoding utf8NoBOM
