@@ -2,6 +2,8 @@
 
 **English** | [Русский](README.ru.md)
 
+[Wiki](https://github.com/i218/ServerPanel/wiki) · [Getting started](https://github.com/i218/ServerPanel/wiki/Getting-started) · [Host integration](https://github.com/i218/ServerPanel/wiki/Host-integration)
+
 A local desktop panel built with C# 14 / .NET 10 and Avalonia 12 for monitoring and managing application hosts.
 
 ServerPanel is intended for small services on one machine: bots, websites, background applications, and dedicated game servers.

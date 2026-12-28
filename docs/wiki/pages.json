@@ -1,0 +1,106 @@
+[
+  {
+    "slug": "Home",
+    "source": "docs/wiki/Home.md"
+  },
+  {
+    "slug": "Home-RU",
+    "source": "docs/wiki/Home-RU.md"
+  },
+  {
+    "slug": "Getting-started",
+    "source": "docs/wiki/Getting-started.md"
+  },
+  {
+    "slug": "Getting-started-RU",
+    "source": "docs/wiki/Getting-started-RU.md"
+  },
+  {
+    "slug": "Local-services",
+    "source": "docs/wiki/Local-services.md"
+  },
+  {
+    "slug": "Local-services-RU",
+    "source": "docs/wiki/Local-services-RU.md"
+  },
+  {
+    "slug": "Host-integration",
+    "source": "docs/wiki/Host-integration.md"
+  },
+  {
+    "slug": "Host-integration-RU",
+    "source": "docs/wiki/Host-integration-RU.md"
+  },
+  {
+    "slug": "Backup",
+    "source": "docs/wiki/Backup.md"
+  },
+  {
+    "slug": "Troubleshooting",
+    "source": "docs/wiki/Troubleshooting.md"
+  },
+  {
+    "slug": "Troubleshooting-RU",
+    "source": "docs/wiki/Troubleshooting-RU.md"
+  },
+  {
+    "slug": "_Footer",
+    "source": "docs/wiki/_Footer.md"
+  },
+  {
+    "slug": "_Sidebar",
+    "source": "docs/wiki/_Sidebar.md"
+  },
+  {
+    "slug": "Host-trees",
+    "source": "docs/host-hierarchy.md"
+  },
+  {
+    "slug": "Host-trees-RU",
+    "source": "docs/инструкции/дерево-хостов-и-консоль.md"
+  },
+  {
+    "slug": "Console",
+    "source": "docs/инструкции/консольный-ввод.md"
+  },
+  {
+    "slug": "Accounts",
+    "source": "docs/accounts.md"
+  },
+  {
+    "slug": "Accounts-RU",
+    "source": "docs/accounts.ru.md"
+  },
+  {
+    "slug": "Remote-access",
+    "source": "docs/remote-panel.md"
+  },
+  {
+    "slug": "Remote-access-RU",
+    "source": "docs/remote-panel.ru.md"
+  },
+  {
+    "slug": "Remote-control",
+    "source": "docs/remote-control.md"
+  },
+  {
+    "slug": "Remote-control-RU",
+    "source": "docs/remote-control.ru.md"
+  },
+  {
+    "slug": "Relay",
+    "source": "docs/relay.md"
+  },
+  {
+    "slug": "Relay-RU",
+    "source": "docs/relay.ru.md"
+  },
+  {
+    "slug": "Updates",
+    "source": "docs/auto-update.md"
+  },
+  {
+    "slug": "Backup-RU",
+    "source": "docs/инструкции/резервирование-и-восстановление.md"
+  }
+]
