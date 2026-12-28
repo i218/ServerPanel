@@ -28,6 +28,10 @@ public partial class MainWindowViewModel
     public string? ConsoleContextKey => _consoleTarget;
 
     [ObservableProperty] private IReadOnlyList<OutputLine> _outputRecords = [];
+    public IReadOnlyList<string> OutputFilters { get; } = ["All output", "Server", "Application", "Commands"];
+    [ObservableProperty] private string _selectedOutputFilter = "All output";
+    private IReadOnlyList<OutputLine> _unfilteredOutput = [];
+    partial void OnSelectedOutputFilterChanged(string value) => ApplyOutput(_unfilteredOutput, force: true);
 
     private void RefreshConsoleTarget()
     {
@@ -129,12 +133,15 @@ public partial class MainWindowViewModel
         ApplyOutput(lines);
     }
 
-    private void ApplyOutput(IReadOnlyList<OutputLine> lines)
+    private void ApplyOutput(IReadOnlyList<OutputLine> lines, bool force = false)
     {
-        OutputSummary = lines.Count == 0 ? "No captured output yet · client hosts must send output through the API"
-            : $"Latest {lines.Count} / {LatestOutput.Capacity} records · older output is overwritten";
-        var text = string.Join(Environment.NewLine, lines.Select(line => $"[{line.RecordedAtUtc.ToLocalTime():HH:mm:ss.fff}] [{line.Stream}] {line.Text}"));
-        if (OutputText != text || !OutputRecords.Select(line => line.Sequence).SequenceEqual(lines.Select(line => line.Sequence)))
+        _unfilteredOutput = lines;
+        var total = lines.Count;
+        if (SelectedOutputFilter != "All output") lines = lines.Where(line => OutputFormatter.Classify(line) == SelectedOutputFilter).ToArray();
+        OutputSummary = total == 0 ? "No captured output yet · client hosts must send output through the API"
+            : $"Showing {lines.Count} of latest {total} / {LatestOutput.Capacity} records" + (lines.Count == 0 ? " · no matching records" : " · older output is overwritten");
+        var text = string.Join(Environment.NewLine, lines.Select(line => $"[{line.RecordedAtUtc.ToLocalTime():HH:mm:ss.fff}] [{line.Stream}] {ConsoleColors.Plain(line.Text)}"));
+        if (force || OutputText != text || !OutputRecords.SequenceEqual(lines))
         {
             OutputRecords = lines.ToArray();
             OutputText = text;

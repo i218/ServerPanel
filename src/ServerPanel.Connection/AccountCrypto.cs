@@ -80,13 +80,15 @@ public static class AccountCrypto
     }
     private static byte[] SnapshotBytes(PanelSnapshot snapshot)
     {
-        var fields = new List<string?> { "ServerPanel/snapshot/v1", snapshot.InstanceId.ToString("N"),
+        var hierarchy = snapshot.Hosts.Any(host => host.ParentId is not null || host.SupportsBranchControl);
+        var fields = new List<string?> { hierarchy ? "ServerPanel/snapshot/v2" : "ServerPanel/snapshot/v1", snapshot.InstanceId.ToString("N"),
             snapshot.CapturedAtUtc.UtcTicks.ToString(CultureInfo.InvariantCulture), snapshot.ControlSessionId?.ToString("N"), snapshot.SessionDirectory,
             snapshot.Hosts.Length.ToString(CultureInfo.InvariantCulture) };
         static string Number(double value) => BitConverter.DoubleToInt64Bits(value).ToString("X16", CultureInfo.InvariantCulture);
         foreach (var host in snapshot.Hosts) fields.AddRange([host.Id, host.Name, host.Category, host.Health,
             host.LastSeenUtc.UtcTicks.ToString(CultureInfo.InvariantCulture), Number(host.CpuPercent), Number(host.MemoryMb),
             Number(host.RequestsPerMinute), Number(host.ErrorRatePercent), host.UptimeSeconds.ToString(CultureInfo.InvariantCulture), host.RuntimeId]);
+        if (hierarchy) foreach (var host in snapshot.Hosts) fields.AddRange([host.ParentId, host.SupportsBranchControl ? "1" : "0"]);
         fields.Add(snapshot.Services.Length.ToString(CultureInfo.InvariantCulture));
         foreach (var service in snapshot.Services) fields.AddRange([service.Id, service.Name, service.Category, service.IsRunning ? "1" : "0", service.RuntimeId]);
         using var stream = new MemoryStream();

@@ -18,6 +18,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         Security?.IsBusy == true ||
         SendConsoleInputCommand.IsRunning ||
         StartHostCommand.IsRunning || StopHostCommand.IsRunning || RestartHostCommand.IsRunning ||
+        StartHostBranchCommand.IsRunning || StopHostBranchCommand.IsRunning || RestartHostBranchCommand.IsRunning ||
         StartManagedServiceCommand.IsRunning || StopManagedServiceCommand.IsRunning || RestartManagedServiceCommand.IsRunning ||
         RemoveManagedServiceCommand.IsRunning || SaveManagedServiceSettingsCommand.IsRunning || BackupDatabaseCommand.IsRunning;
     private readonly HostRegistry _registry;

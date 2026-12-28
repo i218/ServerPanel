@@ -145,7 +145,7 @@ public sealed class DatabaseRecoveryTests
                         command.ExecuteNonQuery();
                     }
                 }
-                command.CommandText = $"ALTER TABLE host_commands DROP COLUMN input; PRAGMA user_version={version};";
+                command.CommandText = $"ALTER TABLE host_commands DROP COLUMN input; ALTER TABLE hosts DROP COLUMN parent_id; ALTER TABLE hosts DROP COLUMN supports_branch_control; PRAGMA user_version={version};";
                 command.ExecuteNonQuery();
             }
             using var migrated = new SqlitePanelStore(path);

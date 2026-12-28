@@ -4,12 +4,12 @@ public sealed record ConsoleScrollPosition(long? Sequence, double WithinRecord, 
 public enum ConsoleScrollDestination { Top, Bottom, Bookmark }
 public sealed record ConsoleScrollRequest(ConsoleScrollDestination Destination, ConsoleScrollPosition? Position = null);
 
-/// <summary>Independent bookmarks for leaving the top/bottom; only an explicit end jump enables following.</summary>
+/// <summary>New contexts follow the tail; top/bottom jumps retain independent reading bookmarks.</summary>
 public sealed class ConsoleScrollNavigation
 {
     private ConsoleScrollPosition? _beforeTop;
     private ConsoleScrollPosition? _beforeBottom;
-    public bool Following { get; private set; }
+    public bool Following { get; private set; } = true;
 
     public ConsoleScrollRequest Navigate(bool down, bool shift, ConsoleScrollPosition current)
     {
@@ -30,7 +30,7 @@ public sealed class ConsoleScrollNavigation
     }
 
     public void ManualScroll() => Following = false;
-    public void Reset() { _beforeTop = _beforeBottom = null; Following = false; }
+    public void Reset() { _beforeTop = _beforeBottom = null; Following = true; }
 
     public static int FindRecord(IReadOnlyList<(long First, long Last)> ranges, long sequence)
     {

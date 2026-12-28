@@ -178,7 +178,7 @@ public sealed class ServiceEnvironmentTests
             {
                 connection.Open();
                 using var command = connection.CreateCommand();
-                command.CommandText = "ALTER TABLE managed_services DROP COLUMN console_input_enabled; ALTER TABLE host_commands DROP COLUMN input; DROP TABLE latest_output; ALTER TABLE hosts DROP COLUMN session_id; ALTER TABLE host_commands DROP COLUMN expires_at_utc; ALTER TABLE host_commands DROP COLUMN target_session_id; DROP TABLE host_messages; ALTER TABLE managed_services DROP COLUMN environment_json; ALTER TABLE managed_services DROP COLUMN start_at_login; PRAGMA user_version=6;";
+                command.CommandText = "ALTER TABLE managed_services DROP COLUMN console_input_enabled; ALTER TABLE host_commands DROP COLUMN input; DROP TABLE latest_output; ALTER TABLE hosts DROP COLUMN session_id; ALTER TABLE host_commands DROP COLUMN expires_at_utc; ALTER TABLE host_commands DROP COLUMN target_session_id; DROP TABLE host_messages; ALTER TABLE managed_services DROP COLUMN environment_json; ALTER TABLE managed_services DROP COLUMN start_at_login; ALTER TABLE hosts DROP COLUMN parent_id; ALTER TABLE hosts DROP COLUMN supports_branch_control; PRAGMA user_version=6;";
                 command.ExecuteNonQuery();
             }
             using var migrated = new SqlitePanelStore(path);

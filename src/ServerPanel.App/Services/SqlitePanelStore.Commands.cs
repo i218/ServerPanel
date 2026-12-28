@@ -185,7 +185,7 @@ public sealed partial class SqlitePanelStore
         command.CommandText = """
             UPDATE host_commands SET status='Cancelled', acknowledged_at_utc=$now, succeeded=0,
                 result='Host session changed', lease_token=NULL, lease_expires_at_utc=NULL
-                WHERE status IN ('Pending', 'Leased') AND action IN ('stop', 'restart', 'console')
+                WHERE status IN ('Pending', 'Leased') AND action IN ('stop', 'restart', 'console', 'start-tree', 'stop-tree', 'restart-tree')
                   AND target_session_id IS NOT (SELECT session_id FROM hosts WHERE id=host_commands.host_id);
             UPDATE host_commands SET status='Expired', acknowledged_at_utc=$now, succeeded=0,
                 result='Command validity expired', lease_token=NULL, lease_expires_at_utc=NULL

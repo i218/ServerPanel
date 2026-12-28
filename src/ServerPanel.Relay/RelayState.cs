@@ -62,7 +62,7 @@ public sealed class RelayState(RelayOptions options, TimeProvider? timeProvider 
             !live.Info.Capabilities.Contains("service-control") ||
             !(request.TargetKind == "service"
                 ? live.Snapshot.Services.Any(service => service.Id == request.ServiceId && service.RuntimeId == request.ExpectedRuntimeId)
-                : live.Snapshot.Hosts.Any(host => host.Id == request.ServiceId && host.RuntimeId == request.ExpectedRuntimeId)))
+                : live.Snapshot.Hosts.Any(host => host.Id == request.ServiceId && host.RuntimeId == request.ExpectedRuntimeId && (!ControlProtocol.IsBranchAction(request.Action) || host.SupportsBranchControl))))
             throw new ControlConflictException();
         return _commands.Accept(request, "relay", _clock.GetUtcNow());
     }
@@ -173,9 +173,11 @@ public sealed class RelayState(RelayOptions options, TimeProvider? timeProvider 
             update.Snapshot is { } snapshot && snapshot.InstanceId == options.InstanceId && snapshot.ControlSessionId == info.ControlSessionId &&
             snapshot.CapturedAtUtc != default && snapshot.Hosts is { Length: <= 5000 } && snapshot.Services is { Length: <= 5000 } &&
             snapshot.Hosts.All(host => host is not null && Text(host.Id, 128) && Text(host.Name, 256) && Text(host.Category, 64) &&
+                (host.ParentId is null || Text(host.ParentId, 128)) &&
                 Text(host.Health, 128) && host.LastSeenUtc != default && Metric(host.CpuPercent, 100) && Metric(host.MemoryMb) &&
                 Metric(host.RequestsPerMinute) && Metric(host.ErrorRatePercent, 100) && host.UptimeSeconds >= 0) &&
-            snapshot.Services.All(service => service is not null && Text(service.Id, 128) && Text(service.Name, 256) && Text(service.Category, 64));
+            snapshot.Services.All(service => service is not null && Text(service.Id, 128) && Text(service.Name, 256) && Text(service.Category, 64)) &&
+            HostRelationships.IsAcyclic(snapshot.Hosts.Select(host => new HostReference(host.Id, host.ParentId)));
     }
 }
 public sealed class RelayOfflineException : Exception;

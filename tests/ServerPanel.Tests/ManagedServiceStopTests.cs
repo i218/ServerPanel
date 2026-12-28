@@ -89,7 +89,7 @@ public sealed class ManagedServiceStopTests
                     ALTER TABLE managed_services DROP COLUMN start_at_login;
                     ALTER TABLE host_commands DROP COLUMN input;
                     ALTER TABLE managed_services DROP COLUMN console_input_enabled;
-                    PRAGMA user_version=5;
+                    ALTER TABLE hosts DROP COLUMN parent_id; ALTER TABLE hosts DROP COLUMN supports_branch_control; PRAGMA user_version=5;
                     """;
                 command.ExecuteNonQuery();
             }

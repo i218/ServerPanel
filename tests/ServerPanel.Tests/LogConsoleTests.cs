@@ -105,13 +105,14 @@ public sealed class LogConsoleTests
     });
 
     [Fact]
-    public Task SelectionChangeDoesNotCarryFollowingToAnotherHost() => Run((window, console) =>
+    public Task SelectionChangeOpensNewHostAtEndWithFreshFollowingState() => Run((window, console) =>
     {
         Press(console, Key.Down, true); Pump(window);
         console.ContextKey = "host/b";
         SetRecords(console, 200, 100); Pump(window);
-        Assert.Equal(0, console.FindControl<ScrollViewer>("Viewer")!.Offset.Y);
-        Assert.False(console.FindControl<TextBlock>("FollowingBadge")!.IsVisible);
+        var viewer = console.FindControl<ScrollViewer>("Viewer")!;
+        Assert.Equal(viewer.Extent.Height - viewer.Viewport.Height, viewer.Offset.Y, 1);
+        Assert.True(console.FindControl<TextBlock>("FollowingBadge")!.IsVisible);
     });
 
     [Fact]

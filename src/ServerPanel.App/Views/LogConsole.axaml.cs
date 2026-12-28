@@ -47,7 +47,7 @@ public partial class LogConsole : UserControl
         {
             if (args.Property == RangeBase.ValueProperty && !_syncing)
             {
-                StopFollowing();
+                if (_vertical.Value < _viewer.Offset.Y - 0.5) StopFollowing();
                 _viewer.Offset = new Vector(_viewer.Offset.X, _vertical.Value);
             }
         };
@@ -56,8 +56,7 @@ public partial class LogConsole : UserControl
             if (args.Property == RangeBase.ValueProperty && !_syncing)
                 _viewer.Offset = new Vector(_horizontal.Value, _viewer.Offset.Y);
         };
-        AddHandler(PointerWheelChangedEvent, (_, _) => StopFollowing(), RoutingStrategies.Tunnel);
-        _viewer.AddHandler(PointerPressedEvent, (_, _) => StopFollowing(), RoutingStrategies.Tunnel);
+        AddHandler(PointerWheelChangedEvent, (_, args) => { if (args.Delta.Y > 0) StopFollowing(); }, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnConsoleKeyDown, RoutingStrategies.Tunnel);
         _viewer.ScrollChanged += (_, args) =>
         {
@@ -104,7 +103,7 @@ public partial class LogConsole : UserControl
         {
             _restoreQueued = false;
             if (!_pending || !IsEffectivelyVisible || _viewer!.Viewport.Height <= 0) return;
-            var offset = _reset ? 0 : _navigation.Following ? Maximum : Resolve(_restore);
+            var offset = _reset || _navigation.Following ? Maximum : Resolve(_restore);
             _pending = _reset = false;
             _viewer.Offset = new Vector(_viewer.Offset.X, Math.Clamp(offset, 0, Maximum));
             SyncBars();
@@ -144,7 +143,7 @@ public partial class LogConsole : UserControl
         }
         else if (args.Key is Key.PageUp or Key.PageDown or Key.Home or Key.End)
         {
-            StopFollowing();
+            if (args.Key is Key.PageUp or Key.Home) StopFollowing();
             if (args.Key is Key.Home or Key.End)
                 Navigate(args.Key == Key.End, shift: true);
             else

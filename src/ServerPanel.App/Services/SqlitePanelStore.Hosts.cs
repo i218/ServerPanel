@@ -16,7 +16,7 @@ public sealed partial class SqlitePanelStore
             command.CommandText = """
                 SELECT id, name, environment, address, cpu_percent, memory_mb,
                        requests_per_minute, error_rate_percent, uptime_seconds,
-                       version, health, last_seen_utc, category, session_id
+                       version, health, last_seen_utc, category, session_id, parent_id, supports_branch_control
                 FROM hosts
                 ORDER BY name COLLATE NOCASE;
                 """;
@@ -41,10 +41,10 @@ public sealed partial class SqlitePanelStore
                     INSERT INTO hosts (
                         id, name, environment, address, cpu_percent, memory_mb,
                         requests_per_minute, error_rate_percent, uptime_seconds,
-                        version, health, last_seen_utc, category, session_id)
+                        version, health, last_seen_utc, category, session_id, parent_id, supports_branch_control)
                     VALUES (
                         $id, $name, $environment, $address, $cpu, $memory,
-                        $requests, $errors, $uptime, $version, $health, $recorded, $category, $session)
+                        $requests, $errors, $uptime, $version, $health, $recorded, $category, $session, $parent, $branch)
                     ON CONFLICT(id) DO UPDATE SET
                         name = excluded.name,
                         environment = excluded.environment,
@@ -58,7 +58,9 @@ public sealed partial class SqlitePanelStore
                         health = excluded.health,
                         last_seen_utc = excluded.last_seen_utc,
                         category = excluded.category,
-                        session_id = excluded.session_id;
+                        session_id = excluded.session_id,
+                        parent_id = excluded.parent_id,
+                        supports_branch_control = excluded.supports_branch_control;
                     """;
                 AddSnapshotParameters(upsert, snapshot);
                 upsert.ExecuteNonQuery();

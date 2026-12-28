@@ -217,13 +217,13 @@ public sealed class ConsoleInputTests : IDisposable
         {
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = "ALTER TABLE host_commands DROP COLUMN input; ALTER TABLE managed_services DROP COLUMN console_input_enabled; PRAGMA user_version=11;";
+            command.CommandText = "ALTER TABLE host_commands DROP COLUMN input; ALTER TABLE managed_services DROP COLUMN console_input_enabled; ALTER TABLE hosts DROP COLUMN parent_id; ALTER TABLE hosts DROP COLUMN supports_branch_control; PRAGMA user_version=11;";
             command.ExecuteNonQuery();
         }
         using var migrated = new SqlitePanelStore(path);
         Assert.Null(Assert.Single(migrated.GetCommandHistory("test", 20)).Input);
         Assert.Equal("INFO: preserved", Assert.Single(migrated.GetOutput("host", "test")).Text);
-        Assert.Single(Directory.GetFiles(Path.Combine(_directory, "backups"), "before-v11-to-v14-*.db"));
+        Assert.Single(Directory.GetFiles(Path.Combine(_directory, "backups"), "before-v11-to-v15-*.db"));
     }
 
     public void Dispose() { SqliteConnection.ClearAllPools(); Directory.Delete(_directory, recursive: true); }

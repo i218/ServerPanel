@@ -138,7 +138,8 @@ public static class Program
           keygen new-encrypted-private.pem
           snapshot|command|status|invite|redeem|sessions|revoke|revoke-all|users|disable-user|audit
             --config accounts-profile.json --key encrypted-private.pem [--user UUID]
-          command: --kind service|host --target ID --action start|stop|restart (requires typed YES)
+        command: --kind service|host --target ID --action start|stop|restart (requires typed YES)
+          Host controllers may also announce start-tree|stop-tree|restart-tree support.
           status: --request UUID
           invite: --public-key guest.public.txt --name DisplayName --role viewer|operator
           revoke: --session UUID; disable-user: --target-user UUID; audit: [--after sequence]

@@ -9,6 +9,12 @@ namespace ServerPanel.App.ViewModels;
 
 public partial class MainWindowViewModel
 {
+    private readonly HashSet<string> _collapsedHosts = new(StringComparer.OrdinalIgnoreCase);
+    private void ToggleHostBranch(string id)
+    {
+        if (!_collapsedHosts.Add(id)) _collapsedHosts.Remove(id);
+        RefreshFromRegistry();
+    }
     private void OnHeartbeatRecorded(object? sender, HostHeartbeatEventArgs eventArgs)
     {
         RequestDataSnapshot();
@@ -17,15 +23,43 @@ public partial class MainWindowViewModel
     private void RefreshFromRegistry()
     {
         var selectedId = SelectedHost?.Id;
-        Hosts.Clear();
-        string? previousCategory = null;
-        foreach (var snapshot in _registry.GetHosts().Where(MatchesFilter))
+        var wasApplying = _applyingSnapshot;
+        _applyingSnapshot = true;
+        try
         {
-            Hosts.Add(new HostItemViewModel(snapshot, !string.Equals(previousCategory, snapshot.Category, StringComparison.OrdinalIgnoreCase)));
-            previousCategory = snapshot.Category;
+        Hosts.Clear();
+        var hierarchy = HostHierarchy.Build(_registry.GetHosts(), _timeProvider.GetUtcNow());
+        var matches = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var node in hierarchy)
+            if (MatchesFilter(node.Host.Name, node.Host.Id, node.RootCategory))
+            {
+                matches.Add(node.Host.Id);
+                var path = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { node.Host.Id };
+                for (var ancestor = node.Parent; ancestor is not null && path.Add(ancestor.Host.Id); ancestor = ancestor.Parent) matches.Add(ancestor.Host.Id);
+            }
+        var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var parentMatched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string? previousCategory = null;
+        foreach (var node in hierarchy)
+        {
+            if (node.Parent is { } parent && parentMatched.Contains(parent.Host.Id)) matches.Add(node.Host.Id);
+            if (MatchesFilter(node.Host.Name, node.Host.Id, node.RootCategory)) parentMatched.Add(node.Host.Id);
+            else if (node.Parent is { } matchedParent && parentMatched.Contains(matchedParent.Host.Id)) parentMatched.Add(node.Host.Id);
+            if (node.Parent is { } p && (hidden.Contains(p.Host.Id) || _collapsedHosts.Contains(p.Host.Id))) hidden.Add(node.Host.Id);
+            if (!matches.Contains(node.Host.Id) || string.IsNullOrWhiteSpace(ApplicationSearch) && hidden.Contains(node.Host.Id)) continue;
+            Hosts.Add(new HostItemViewModel(node.Host, node.Depth == 0 && !string.Equals(previousCategory, node.RootCategory, StringComparison.OrdinalIgnoreCase), node,
+                !_collapsedHosts.Contains(node.Host.Id), ToggleHostBranch));
+            previousCategory = node.RootCategory;
         }
         if (SelectedManagedService is null)
-            SelectedHost = Hosts.FirstOrDefault(x => x.Id == selectedId) ?? Hosts.FirstOrDefault();
+        {
+            var path = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while (selectedId is not null && Hosts.All(host => !string.Equals(host.Id, selectedId, StringComparison.OrdinalIgnoreCase)) && path.Add(selectedId))
+                selectedId = _registry.GetHost(selectedId)?.ParentId;
+            SelectedHost = Hosts.FirstOrDefault(x => string.Equals(x.Id, selectedId, StringComparison.OrdinalIgnoreCase)) ?? Hosts.FirstOrDefault();
+        }
+        }
+        finally { _applyingSnapshot = wasApplying; }
         var summary = _registry.GetSummary();
         TotalHosts = summary.TotalHosts;
         OnlineHosts = summary.OnlineHosts;
@@ -122,4 +156,7 @@ public partial class MainWindowViewModel
     [RelayCommand] private Task StopHost() => SendCommand("stop");
 
     [RelayCommand] private Task RestartHost() => SendCommand("restart");
+    [RelayCommand] private Task StartHostBranch() => SendCommand("start-tree");
+    [RelayCommand] private Task StopHostBranch() => SendCommand("stop-tree");
+    [RelayCommand] private Task RestartHostBranch() => SendCommand("restart-tree");
 }

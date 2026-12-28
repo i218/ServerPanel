@@ -211,7 +211,13 @@ public sealed class RelayTests
         http.DefaultRequestHeaders.Authorization = new("Bearer", Agent);
         using var invalid = await http.PostAsync("/api/v1/relay/snapshots", new StringContent("null", Encoding.UTF8, "application/json"));
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
-        using var oversized = await http.PostAsync("/api/v1/relay/snapshots", new StringContent(new string('x', 2 * 1024 * 1024 + 1), Encoding.UTF8, "application/json"));
+        using var oversizedRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/relay/snapshots")
+        {
+            Content = new StringContent(new string('x', 2 * 1024 * 1024 + 1), Encoding.UTF8, "application/json")
+        };
+        // Let the server reject the advertised size before the client uploads the body.
+        oversizedRequest.Headers.ExpectContinue = true;
+        using var oversized = await http.SendAsync(oversizedRequest);
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, oversized.StatusCode);
         var session = new RelaySession(Identity, Guid.NewGuid());
         var limited = false;

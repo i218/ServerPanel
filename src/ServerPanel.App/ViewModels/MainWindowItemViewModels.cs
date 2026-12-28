@@ -101,7 +101,7 @@ public sealed class ManagedServiceItemViewModel
 
 public sealed class HostItemViewModel
 {
-    public HostItemViewModel(HostSnapshot snapshot, bool startsCategory = false)
+    public HostItemViewModel(HostSnapshot snapshot, bool startsCategory = false, HostHierarchyNode? node = null, bool expanded = true, Action<string>? toggle = null)
     {
         Id = snapshot.Id; Name = snapshot.Name; Environment = snapshot.Environment; Address = snapshot.Address;
         SessionId = snapshot.SessionId; SupportsConsoleInput = snapshot.SupportsConsoleInput;
@@ -109,12 +109,21 @@ public sealed class HostItemViewModel
         RequestRate = $"{snapshot.RequestsPerMinute:N0} rpm"; ErrorRate = $"{snapshot.ErrorRatePercent:N2}%";
         Version = snapshot.Version; Health = snapshot.Health; Uptime = FormatUptime(snapshot.UptimeSeconds);
         var age = DateTimeOffset.UtcNow - snapshot.LastSeenUtc;
-        Status = age <= TimeSpan.FromSeconds(15) ? "ONLINE" : age <= TimeSpan.FromSeconds(45) ? "STALE" : "OFFLINE";
+        Status = node?.OwnState ?? (age <= TimeSpan.FromSeconds(15) ? "ONLINE" : age <= TimeSpan.FromSeconds(45) ? "STALE" : "OFFLINE");
         StatusColor = Status switch { "ONLINE" => "#56D69A", "STALE" => "#F6C85F", _ => "#FF6B7A" };
         LastSeen = HumanTime.Ago(snapshot.LastSeenUtc, DateTimeOffset.UtcNow);
         LastSeenAt = snapshot.LastSeenUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss zzz");
         Category = snapshot.Category;
         StartsCategory = startsCategory;
+        ParentId = snapshot.ParentId; SupportsBranchControl = snapshot.SupportsBranchControl;
+        Indent = new Avalonia.Thickness((node?.Depth ?? 0) * 16, 0, 0, 0);
+        HasChildren = node?.Children.Count > 0; BranchSummary = node?.Summary ?? "";
+        BranchSummaryColor = node is not null && node.UnavailableAncestor is null && node.ReadyDescendants == node.Descendants ? "#56D69A" : "#F6C85F";
+        ExpansionSymbol = expanded ? "▾" : "▸";
+        ToggleBranchCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(() => toggle?.Invoke(Id));
+        CanManageBranch = SupportsBranchControl && SessionId is not null && (node?.FreshForControl ?? age <= TimeSpan.FromSeconds(30)) && node?.UnavailableAncestor is null;
+        if (node?.UnavailableAncestor is not null) { Status = "NO LINK"; StatusColor = "#F6C85F"; }
+        else if (Status == "ONLINE" && snapshot.Health.StartsWith("Stopped", StringComparison.OrdinalIgnoreCase)) { Status = "STOPPED"; StatusColor = "#8A9BAE"; }
     }
 
     public string Id { get; }
@@ -132,6 +141,16 @@ public sealed class HostItemViewModel
     public string StatusColor { get; }
     public string LastSeen { get; }
     public string LastSeenAt { get; }
+    public string? ParentId { get; }
+    public bool SupportsBranchControl { get; }
+    public bool CanManageBranch { get; }
+    public bool HasChildren { get; }
+    public string BranchSummary { get; }
+    public string BranchSummaryColor { get; }
+    public bool HasBranchSummary => BranchSummary.Length != 0;
+    public Avalonia.Thickness Indent { get; }
+    public string ExpansionSymbol { get; }
+    public System.Windows.Input.ICommand ToggleBranchCommand { get; }
     public string? SessionId { get; }
     public bool SupportsConsoleInput { get; }
     public string Category { get; }

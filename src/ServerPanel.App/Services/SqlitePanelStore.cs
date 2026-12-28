@@ -7,7 +7,7 @@ namespace ServerPanel.App.Services;
 
 public sealed partial class SqlitePanelStore : IPanelStore
 {
-    private const int SchemaVersion = 14;
+    private const int SchemaVersion = 15;
     private readonly object _gate = new();
     private readonly string _connectionString;
     private readonly TimeProvider _timeProvider;
@@ -102,7 +102,8 @@ public sealed partial class SqlitePanelStore : IPanelStore
         reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
         reader.GetDouble(4), reader.GetDouble(5), reader.GetDouble(6), reader.GetDouble(7),
         reader.GetInt64(8), reader.GetString(9), reader.GetString(10), Parse(reader.GetString(11)), reader.GetString(12),
-        reader.IsDBNull(13) ? null : reader.GetString(13));
+        reader.IsDBNull(13) ? null : reader.GetString(13), false,
+        reader.IsDBNull(14) ? null : reader.GetString(14), reader.GetInt32(15) != 0);
 
     private static void AddSnapshotParameters(SqliteCommand command, HostSnapshot snapshot)
     {
@@ -113,6 +114,8 @@ public sealed partial class SqlitePanelStore : IPanelStore
         command.Parameters.AddWithValue("$version", snapshot.Version);
         command.Parameters.AddWithValue("$category", snapshot.Category);
         command.Parameters.AddWithValue("$session", (object?)snapshot.SessionId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$parent", (object?)snapshot.ParentId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$branch", snapshot.SupportsBranchControl ? 1 : 0);
         AddMetricParameters(command, snapshot);
     }
 

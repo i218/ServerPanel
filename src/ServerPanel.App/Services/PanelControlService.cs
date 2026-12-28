@@ -55,6 +55,7 @@ public sealed class PanelControlService : IAsyncDisposable
             _ => (string?)null
         };
         if (status is null && result.Status == "HostQueued" && _authorize?.Invoke(request) == false) status = "Rejected";
+        if (status is null && result.Status == "HostQueued" && ControlProtocol.IsBranchAction(request.Action) && _hosts?.CanManageBranch(request.ServiceId) != true) status = "Rejected";
         if (status is null && result.Status == "HostIssued" && command?.LeaseExpiresAtUtc <= DateTimeOffset.UtcNow) status = "Indeterminate";
         if (status is null && (request.ExpiresAtUtc <= DateTimeOffset.UtcNow || request.PanelSessionId != SessionId))
             status = result.Status == "HostIssued" ? "Indeterminate" : "Rejected";

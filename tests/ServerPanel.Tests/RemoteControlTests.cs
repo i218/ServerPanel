@@ -271,16 +271,16 @@ public sealed class RemoteControlTests
         {
             db.Open();
             using var command = db.CreateCommand();
-            command.CommandText = oldVersion == 12 ? "DROP TABLE remote_control_compatibility; PRAGMA user_version=12" : "UPDATE remote_control_compatibility SET protocol=1; PRAGMA user_version=13";
+            command.CommandText = oldVersion == 12 ? "DROP TABLE remote_control_compatibility; ALTER TABLE hosts DROP COLUMN parent_id; ALTER TABLE hosts DROP COLUMN supports_branch_control; PRAGMA user_version=12" : "UPDATE remote_control_compatibility SET protocol=1; ALTER TABLE hosts DROP COLUMN parent_id; ALTER TABLE hosts DROP COLUMN supports_branch_control; PRAGMA user_version=13";
             command.ExecuteNonQuery();
         }
         using var upgraded = new SqlitePanelStore(path);
-        Assert.Single(Directory.GetFiles(Path.Combine(directory.DirectoryPath, "backups"), $"before-v{oldVersion}-to-v14-*.db"));
+        Assert.Single(Directory.GetFiles(Path.Combine(directory.DirectoryPath, "backups"), $"before-v{oldVersion}-to-v15-*.db"));
         using var check = new SqliteConnection($"Data Source={path};Pooling=False");
         check.Open();
         using var version = check.CreateCommand();
         version.CommandText = "PRAGMA user_version";
-        Assert.Equal(14L, version.ExecuteScalar());
+        Assert.Equal(15L, version.ExecuteScalar());
         version.CommandText = "SELECT protocol FROM remote_control_compatibility WHERE id=1";
         Assert.Equal(2L, version.ExecuteScalar());
     }

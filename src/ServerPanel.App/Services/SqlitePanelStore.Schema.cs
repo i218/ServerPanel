@@ -83,6 +83,14 @@ public sealed partial class SqlitePanelStore
                 transaction.Commit();
             }
 
+            if (version <= 14)
+            {
+                using var transaction = connection.BeginTransaction();
+                using var hierarchy = connection.CreateCommand(); hierarchy.Transaction = transaction;
+                hierarchy.CommandText = "ALTER TABLE hosts ADD COLUMN parent_id TEXT NULL; ALTER TABLE hosts ADD COLUMN supports_branch_control INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=15;";
+                hierarchy.ExecuteNonQuery(); transaction.Commit();
+            }
+
             RefreshCommandSafety(connection);
             PruneExpiredRecords(connection);
         }

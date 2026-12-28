@@ -72,7 +72,7 @@ public partial class MainWindowViewModel
     private void RefreshCategories()
     {
         var selected = SelectedCategory;
-        var categories = _registry.GetHosts().Select(host => host.Category)
+        var categories = HostHierarchy.Build(_registry.GetHosts(), _timeProvider.GetUtcNow()).Select(node => node.RootCategory)
             .Concat(ReadServices().Select(service => service.Profile.Category))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(category => category, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -83,7 +83,13 @@ public partial class MainWindowViewModel
         SelectedCategory = desired.Contains(selected, StringComparer.OrdinalIgnoreCase) ? selected : "All categories";
     }
 
-    private bool MatchesFilter(HostSnapshot host) => MatchesFilter(host.Name, host.Id, host.Category);
+    private bool MatchesFilter(HostSnapshot host)
+    {
+        var ancestors = new List<HostSnapshot> { host };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { host.Id };
+        for (var parent = host.ParentId; parent is not null && seen.Add(parent) && _registry.GetHost(parent) is { } item; parent = item.ParentId) ancestors.Add(item);
+        return ancestors.Any(item => MatchesFilter(item.Name, item.Id, ancestors[^1].Category));
+    }
 
     private bool MatchesFilter(ManagedServiceProfile service) => MatchesFilter(service.Name, service.Id, service.Category);
 

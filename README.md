@@ -8,6 +8,7 @@ ServerPanel is intended for small services on one machine: bots, websites, backg
 
 ## Features
 
+- Nested host trees and explicit controller-owned branch commands; ANSI/Minecraft output, prefix suppression and console category filters. [Connection guide](docs/host-hierarchy.md).
 - In-panel account/invitation/session administration and personal audit in Settings, including protected remote-access configuration and owner-key setup. [GUI guide](docs/accounts.md#desktop-management-from-1210).
 - Separate Commands / Messages tabs below host controls, with independent scrolling. Activity ages use readable days/hours/minutes and an exact timestamp tooltip.
 - Optional invitation-only device-key accounts, viewer/operator/owner roles, session revocation, personal audit, pre-authentication limits and signed commands/snapshots/results across direct API and relay. [Setup and SecurityTool](docs/accounts.md).

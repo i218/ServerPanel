@@ -14,10 +14,11 @@
                                 <ItemsControl Grid.Column="1" ItemsSource="{Binding Lines}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="services:FormattedOutputLine">
-                                            <Grid ColumnDefinitions="22,Auto,*" ColumnSpacing="6" Tag="{Binding}">
+                                            <Grid ColumnDefinitions="22,Auto,Auto,*" ColumnSpacing="6" Tag="{Binding}">
                                                 <TextBlock Text="{Binding Symbol}" Foreground="{Binding Color}" ToolTip.Tip="{Binding Source}" FontFamily="Consolas,monospace" FontSize="12"/>
                                                 <TextBlock Grid.Column="1" Text="{Binding RepeatLabel}" Foreground="{Binding Color}" FontFamily="Consolas,monospace" FontSize="12"/>
-                                                <SelectableTextBlock Grid.Column="2" Text="{Binding Text}" FontFamily="Consolas,monospace" FontSize="12"/>
+                                                <views:ConsoleText Grid.Column="2" Spans="{Binding Prefix}" Opacity="{Binding PrefixOpacity}" FontFamily="Consolas,monospace" FontSize="12"/>
+                                                <views:ConsoleText Grid.Column="3" Spans="{Binding Spans}" FontFamily="Consolas,monospace" FontSize="12"/>
                                             </Grid>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>

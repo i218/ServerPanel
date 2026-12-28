@@ -5,7 +5,7 @@ namespace ServerPanel.App.Services;
 
 public sealed class HostRegistry
 {
-    private static readonly HashSet<string> AllowedActions = new(StringComparer.OrdinalIgnoreCase) { "start", "stop", "restart", "console" };
+    private static readonly HashSet<string> AllowedActions = new(StringComparer.OrdinalIgnoreCase) { "start", "stop", "restart", "console", "start-tree", "stop-tree", "restart-tree" };
     private readonly ConcurrentDictionary<string, HostSnapshot> _hosts = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, HostCommand> _commandHistory = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _commandHosts = new(StringComparer.OrdinalIgnoreCase);
@@ -89,6 +89,12 @@ public sealed class HostRegistry
         if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("Host id is required.", nameof(id));
         if (string.IsNullOrWhiteSpace(heartbeat.Name)) throw new ArgumentException("Host name is required.", nameof(heartbeat));
         var sessionId = NormalizeSession(heartbeat.SessionId);
+        var parent = string.IsNullOrWhiteSpace(heartbeat.ParentId) ? null : heartbeat.ParentId.Trim();
+        if (parent is not null && (parent.Length > 128 || parent.Any(char.IsControl))) throw new ArgumentException("parentId must contain 1–128 printable characters.");
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { id.Trim() };
+        for (var ancestor = parent; ancestor is not null; ancestor = GetHost(ancestor)?.ParentId)
+            if (!visited.Add(ancestor)) throw new ArgumentException("A host cannot be its own ancestor.");
+        if (heartbeat.SupportsBranchControl && sessionId is null) throw new ArgumentException("Branch control requires sessionId.");
         if (GetHost(id.Trim())?.SessionId is not null && sessionId is null)
             throw new ArgumentException("A session-aware host must keep supplying sessionId.");
 
@@ -97,7 +103,7 @@ public sealed class HostRegistry
             Clamped(heartbeat.CpuPercent, 0, 100), Math.Max(0, heartbeat.MemoryMb),
             Math.Max(0, heartbeat.RequestsPerMinute), Clamped(heartbeat.ErrorRatePercent, 0, 100),
             Math.Max(0, heartbeat.UptimeSeconds), Normalized(heartbeat.Version, "unknown"),
-            Normalized(heartbeat.Health, "Healthy"), _timeProvider.GetUtcNow(), NormalizedCategory(heartbeat.Category), sessionId, heartbeat.SupportsConsoleInput);
+            Normalized(heartbeat.Health, "Healthy"), _timeProvider.GetUtcNow(), NormalizedCategory(heartbeat.Category), sessionId, heartbeat.SupportsConsoleInput, parent, heartbeat.SupportsBranchControl);
         _store?.SaveHeartbeat(snapshot);
         _hosts[id.Trim()] = snapshot;
         RefreshMemoryCommandSafety();
@@ -110,11 +116,31 @@ public sealed class HostRegistry
         .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     public HostSnapshot? GetHost(string id) => _hosts.TryGetValue(id, out var host) ? host : null;
     public Func<string, HostCommand, bool>? RemoteControlDelivery { get; set; }
+    public static bool IsBranchAction(string action) => action is "start-tree" or "stop-tree" or "restart-tree";
+    private void ValidateBranch(HostSnapshot host)
+    {
+        if (!host.SupportsBranchControl || host.SessionId is null || _timeProvider.GetUtcNow() - host.LastSeenUtc > TimeSpan.FromSeconds(30))
+            throw new InvalidOperationException("A fresh parent controller with supportsBranchControl=true and sessionId is required.");
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { host.Id };
+        for (var id = host.ParentId; id is not null;)
+        {
+            if (!seen.Add(id) || GetHost(id) is not { } parent || _timeProvider.GetUtcNow() - parent.LastSeenUtc > TimeSpan.FromSeconds(45))
+                throw new InvalidOperationException("The controller's parent link is unavailable.");
+            id = parent.ParentId;
+        }
+    }
+    public bool CanManageBranch(string hostId)
+    {
+        if (GetHost(hostId) is not { } host) return false;
+        try { ValidateBranch(host); return true; } catch (InvalidOperationException) { return false; }
+    }
     public void EnqueueRemoteControl(ServerPanel.Connection.ControlRequest request)
     {
         lock (_commandGate)
         {
             var host = GetHost(request.ServiceId);
+            if (host is not null && IsBranchAction(request.Action))
+                try { ValidateBranch(host); } catch (InvalidOperationException) { throw new ControlTargetChangedException(); }
             if (host?.SessionId is null || "session:" + host.SessionId != request.ExpectedRuntimeId ||
                 _timeProvider.GetUtcNow() - host.LastSeenUtc > TimeSpan.FromSeconds(30) || request.ExpiresAtUtc <= _timeProvider.GetUtcNow())
                 throw new ControlTargetChangedException();
@@ -124,8 +150,15 @@ public sealed class HostRegistry
             else { _commandHistory[command.Id] = command; _commandHosts[command.Id] = host.Id; }
         }
     }
-    private bool MayDeliver(string hostId, HostCommand command) => !command.Id.StartsWith("remote-", StringComparison.Ordinal) ||
-        RemoteControlDelivery?.Invoke(hostId, command) == true;
+    private bool MayDeliver(string hostId, HostCommand command)
+    {
+        if (IsBranchAction(command.Action))
+        {
+            if (GetHost(hostId) is not { } host) return false;
+            try { ValidateBranch(host); } catch (InvalidOperationException) { return false; }
+        }
+        return !command.Id.StartsWith("remote-", StringComparison.Ordinal) || RemoteControlDelivery?.Invoke(hostId, command) == true;
+    }
 
     public HostCommand EnqueueCommand(string hostId, string action, string? input = null, string? expectedSessionId = null)
     {
@@ -135,9 +168,10 @@ public sealed class HostRegistry
     private HostCommand EnqueueCommandCore(string hostId, string action, string? input, string? expectedSessionId)
     {
         if (!_hosts.ContainsKey(hostId)) throw new KeyNotFoundException($"Host '{hostId}' is not registered.");
-        if (!AllowedActions.Contains(action)) throw new ArgumentException("Action must be start, stop, restart, or console.", nameof(action));
+        if (!AllowedActions.Contains(action)) throw new ArgumentException("Action must be start, stop, restart, console, start-tree, stop-tree, or restart-tree.", nameof(action));
         var now = _timeProvider.GetUtcNow();
         var normalizedAction = action.ToLowerInvariant();
+        if (IsBranchAction(normalizedAction)) ValidateBranch(GetHost(hostId)!);
         if (normalizedAction == "console")
         {
             input = ConsoleInput.Validate(input);
@@ -148,7 +182,7 @@ public sealed class HostRegistry
         else if (input is not null) throw new ArgumentException("Input is allowed only for console commands.");
         var command = new HostCommand(Guid.NewGuid().ToString("N"), normalizedAction, now,
             ExpiresAtUtc: now + CommandLifetime,
-            TargetSessionId: normalizedAction is "stop" or "restart" or "console" ? GetHost(hostId)!.SessionId : null, Input: input);
+            TargetSessionId: normalizedAction is "stop" or "restart" or "console" || IsBranchAction(normalizedAction) ? GetHost(hostId)!.SessionId : null, Input: input);
         if (_store is not null)
             _store.EnqueueCommand(hostId, command);
         else
@@ -258,7 +292,7 @@ public sealed class HostRegistry
         var now = _timeProvider.GetUtcNow();
         foreach (var command in _commandHistory.Values.Where(command => command.Status is "Pending" or "Leased"))
         {
-            var staleSession = command.Action is "stop" or "restart" or "console" &&
+            var staleSession = (command.Action is "stop" or "restart" or "console" || IsBranchAction(command.Action)) &&
                 _commandHosts.TryGetValue(command.Id, out var hostId) && GetHost(hostId)?.SessionId != command.TargetSessionId;
             var expired = command.ExpiresAtUtc <= now &&
                 (command.Status == "Pending" || command.LeaseExpiresAtUtc <= now);
@@ -302,7 +336,8 @@ public sealed class HostRegistry
     {
         var hosts = GetHosts();
         var threshold = _timeProvider.GetUtcNow() - (onlineWindow ?? TimeSpan.FromSeconds(15));
-        return new PanelSummary(hosts.Count, hosts.Count(x => x.LastSeenUtc >= threshold),
+        var reachable = HostHierarchy.Build(hosts, _timeProvider.GetUtcNow());
+        return new PanelSummary(hosts.Count, reachable.Count(node => node.Host.LastSeenUtc >= threshold && node.UnavailableAncestor is null),
             hosts.Sum(x => x.RequestsPerMinute), hosts.Count == 0 ? 0 : hosts.Average(x => x.CpuPercent));
     }
 
